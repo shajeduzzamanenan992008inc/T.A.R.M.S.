@@ -12,10 +12,15 @@ import com.tarms.app.domain.model.PairingState
 import com.tarms.app.domain.model.PendingDiagnosticRequest
 import com.tarms.app.domain.model.PendingUninstallRequest
 import com.tarms.app.domain.model.RemoteSessionState
+import com.tarms.app.domain.model.SessionTimelineItem
+import com.tarms.app.domain.model.SignedDiagnosticReport
 import com.tarms.app.domain.model.UninstallOutcome
+import com.tarms.app.domain.model.WebRtcSignalingState
+import com.tarms.app.domain.repository.AdvancedManagementRepository
 import com.tarms.app.domain.repository.ConsentRepository
 import com.tarms.app.domain.repository.PairingRepository
 import com.tarms.app.domain.usecase.RevokeSessionUseCase
+import com.tarms.app.networking.webrtc.WebRtcSignalingClient
 import com.tarms.app.security.validation.AuthorizationDecision
 import com.tarms.app.security.validation.SecurityValidator
 import com.tarms.app.service.ScreenShareController
@@ -52,17 +57,66 @@ data class RemoteSessionUiState(
     val isBusy: Boolean = false,
     val feedbackMessage: String? = null,
     val isErrorFeedback: Boolean = false,
+    val webrtcState: WebRtcSignalingState = WebRtcSignalingState(),
+    val reports: List<SignedDiagnosticReport> = emptyList(),
+    val lastReportVerified: Boolean? = null,
+    val timeline: List<SessionTimelineItem> = emptyList(),
+    val showApprovalSheet: Boolean = false,
 )
 
 @HiltViewModel
-class RemoteSessionViewModel @Inject constructor(
+class RemoteSessionViewModel private constructor(
     consentRepository: ConsentRepository,
     private val pairingRepository: PairingRepository,
     private val revokeSessionUseCase: RevokeSessionUseCase,
     private val screenShareController: ScreenShareController,
     private val securityValidator: SecurityValidator,
+    private val advancedRepository: AdvancedManagementRepository?,
+    private val webRtcSignalingClient: WebRtcSignalingClient?,
     private val timeProvider: TimeProvider,
+    @Suppress("UNUSED_PARAMETER") internalMarker: Int,
 ) : ViewModel() {
+
+    @Inject
+    constructor(
+        consentRepository: ConsentRepository,
+        pairingRepository: PairingRepository,
+        revokeSessionUseCase: RevokeSessionUseCase,
+        screenShareController: ScreenShareController,
+        securityValidator: SecurityValidator,
+        advancedRepository: AdvancedManagementRepository,
+        webRtcSignalingClient: WebRtcSignalingClient,
+        timeProvider: TimeProvider,
+    ) : this(
+        consentRepository = consentRepository,
+        pairingRepository = pairingRepository,
+        revokeSessionUseCase = revokeSessionUseCase,
+        screenShareController = screenShareController,
+        securityValidator = securityValidator,
+        advancedRepository = advancedRepository as AdvancedManagementRepository?,
+        webRtcSignalingClient = webRtcSignalingClient as WebRtcSignalingClient?,
+        timeProvider = timeProvider,
+        internalMarker = 0,
+    )
+
+    constructor(
+        consentRepository: ConsentRepository,
+        pairingRepository: PairingRepository,
+        revokeSessionUseCase: RevokeSessionUseCase,
+        screenShareController: ScreenShareController,
+        securityValidator: SecurityValidator,
+        timeProvider: TimeProvider,
+    ) : this(
+        consentRepository = consentRepository,
+        pairingRepository = pairingRepository,
+        revokeSessionUseCase = revokeSessionUseCase,
+        screenShareController = screenShareController,
+        securityValidator = securityValidator,
+        advancedRepository = null,
+        webRtcSignalingClient = null,
+        timeProvider = timeProvider,
+        internalMarker = 0,
+    )
 
     private val localState = MutableStateFlow(LocalSessionControls(nowEpochMs = timeProvider.nowEpochMs()))
 
@@ -103,8 +157,12 @@ class RemoteSessionViewModel @Inject constructor(
             pairingRepository.pendingDiagnosticRequest,
             pairingRepository.pendingUninstallRequest,
         ) { pendingDiagnostic, pendingUninstall -> pendingDiagnostic to pendingUninstall },
-        combine(screenShareController.state, localState) { shareState, local -> shareState to local },
-    ) { consent, pairing, session, (pendingDiagnostic, pendingUninstall), (shareState, local) ->
+        combine(
+            screenShareController.state,
+            webRtcSignalingClient?.state ?: MutableStateFlow(WebRtcSignalingState()),
+            localState,
+        ) { shareState, rtcState, local -> Triple(shareState, rtcState, local) },
+    ) { consent, pairing, session, (pendingDiagnostic, pendingUninstall), (shareState, rtcState, local) ->
         val now = local.nowEpochMs
         val decision = securityValidator.evaluateSessionAccess(
             consent = consent,
@@ -132,6 +190,11 @@ class RemoteSessionViewModel @Inject constructor(
             isBusy = local.isBusy,
             feedbackMessage = local.feedbackMessage,
             isErrorFeedback = local.isErrorFeedback,
+            webrtcState = rtcState,
+            reports = local.reports,
+            lastReportVerified = local.lastReportVerified,
+            timeline = local.timeline,
+            showApprovalSheet = local.showApprovalSheet,
         )
     }.stateIn(
         scope = viewModelScope,
@@ -148,6 +211,10 @@ class RemoteSessionViewModel @Inject constructor(
             }
             current.copy(selectedScopes = updated, feedbackMessage = null)
         }
+    }
+
+    fun setApprovalSheetVisible(visible: Boolean) {
+        localState.update { it.copy(showApprovalSheet = visible) }
     }
 
     private fun acquireBusy(): Boolean {
@@ -175,8 +242,10 @@ class RemoteSessionViewModel @Inject constructor(
                             nowEpochMs = timeProvider.nowEpochMs(),
                             feedbackMessage = result.data.statusMessage,
                             isErrorFeedback = false,
+                            showApprovalSheet = false,
                         )
                     }
+                    refreshAdvancedArtifacts()
                 }
                 is AppResult.Failure -> {
                     localState.update {
@@ -231,6 +300,7 @@ class RemoteSessionViewModel @Inject constructor(
                             isErrorFeedback = false,
                         )
                     }
+                    refreshAdvancedArtifacts()
                 }
                 is AppResult.Failure -> {
                     localState.update {
@@ -272,6 +342,110 @@ class RemoteSessionViewModel @Inject constructor(
         }
     }
 
+    fun loadIceConfig() {
+        val rtc = webRtcSignalingClient ?: return
+        viewModelScope.launch {
+            when (val res = rtc.loadIceConfiguration()) {
+                is AppResult.Success -> localState.update {
+                    it.copy(feedbackMessage = "Loaded ${res.data.iceServers.size} STUN/TURN ICE server entries.", isErrorFeedback = false)
+                }
+                is AppResult.Failure -> localState.update {
+                    it.copy(feedbackMessage = res.message, isErrorFeedback = true)
+                }
+            }
+        }
+    }
+
+    fun startWebRtcSignaling() {
+        val rtc = webRtcSignalingClient ?: return
+        val current = uiState.value
+        val sessionId = current.sessionState.sessionId.orEmpty()
+        if (sessionId.isBlank()) {
+            localState.update { it.copy(feedbackMessage = "Start an authorized support session before initiating WebRTC signaling.", isErrorFeedback = true) }
+            return
+        }
+        viewModelScope.launch {
+            when (val res = rtc.startSignalingSession(sessionId, current.screenShareState.isSharing)) {
+                is AppResult.Success -> localState.update {
+                    it.copy(feedbackMessage = "WebRTC SDP offer registered (${res.data.webrtcId}).", isErrorFeedback = false)
+                }
+                is AppResult.Failure -> localState.update {
+                    it.copy(feedbackMessage = res.message, isErrorFeedback = true)
+                }
+            }
+        }
+    }
+
+    fun pollWebRtcSignaling() {
+        val rtc = webRtcSignalingClient ?: return
+        viewModelScope.launch {
+            when (val res = rtc.refreshSignalingSession()) {
+                is AppResult.Success -> localState.update {
+                    it.copy(feedbackMessage = "WebRTC state: ${res.data.state} (${res.data.iceCandidateCount} ICE candidates).", isErrorFeedback = false)
+                }
+                is AppResult.Failure -> localState.update {
+                    it.copy(feedbackMessage = res.message, isErrorFeedback = true)
+                }
+            }
+        }
+    }
+
+    fun generateSignedReport() {
+        val repo = advancedRepository ?: return
+        if (!acquireBusy()) return
+        viewModelScope.launch {
+            when (val res = repo.generateSignedReport("ON_DEMAND")) {
+                is AppResult.Success -> {
+                    localState.update {
+                        it.copy(
+                            isBusy = false,
+                            lastReportVerified = null,
+                            feedbackMessage = "Signed canonical JSON diagnostic report generated (${res.data.runId}).",
+                            isErrorFeedback = false,
+                        )
+                    }
+                    refreshAdvancedArtifacts()
+                }
+                is AppResult.Failure -> {
+                    localState.update { it.copy(isBusy = false, feedbackMessage = res.message, isErrorFeedback = true) }
+                }
+            }
+        }
+    }
+
+    fun verifyLatestReport(runId: String) {
+        val repo = advancedRepository ?: return
+        viewModelScope.launch {
+            when (val res = repo.verifySignedReport(runId)) {
+                is AppResult.Success -> localState.update {
+                    it.copy(
+                        lastReportVerified = res.data,
+                        feedbackMessage = if (res.data) "Report ECDSA signature verified against backend key." else "Report signature verification failed!",
+                        isErrorFeedback = !res.data,
+                    )
+                }
+                is AppResult.Failure -> localState.update {
+                    it.copy(feedbackMessage = res.message, isErrorFeedback = true)
+                }
+            }
+        }
+    }
+
+    fun refreshAdvancedArtifacts() {
+        val repo = advancedRepository ?: return
+        viewModelScope.launch {
+            val sid = uiState.value.sessionState.sessionId.orEmpty()
+            val tl = repo.fetchTimeline(sessionId = sid)
+            val rp = repo.fetchReports()
+            localState.update {
+                it.copy(
+                    timeline = (tl as? AppResult.Success)?.data ?: it.timeline,
+                    reports = (rp as? AppResult.Success)?.data ?: it.reports,
+                )
+            }
+        }
+    }
+
     fun onScreenShareConsentResult(resultCode: Int, data: Intent?) {
         val current = uiState.value
         val sessionId = current.sessionState.sessionId.orEmpty()
@@ -301,6 +475,7 @@ class RemoteSessionViewModel @Inject constructor(
         viewModelScope.launch {
             when (val sync = pairingRepository.reportScreenShareState(active = true)) {
                 is AppResult.Success -> {
+                    webRtcSignalingClient?.loadIceConfiguration()
                     localState.update {
                         it.copy(
                             feedbackMessage = "Guided screen share active with foreground notification (zero disk storage).",
@@ -324,6 +499,7 @@ class RemoteSessionViewModel @Inject constructor(
     fun stopScreenShare() {
         screenShareController.stopSharing("Guided screen share stopped by device owner.")
         viewModelScope.launch {
+            webRtcSignalingClient?.stopSignalingSession("Guided screen share stopped by device owner")
             pairingRepository.reportScreenShareState(active = false)
             localState.update {
                 it.copy(
@@ -465,6 +641,7 @@ class RemoteSessionViewModel @Inject constructor(
     fun stopSession() {
         if (!acquireBusy()) return
         viewModelScope.launch {
+            webRtcSignalingClient?.stopSignalingSession("Support session ended by device owner")
             screenShareController.stopSharing("Support session ended by device owner")
             pairingRepository.stopSupportSession("Support session ended by device owner")
             localState.update {
@@ -480,6 +657,7 @@ class RemoteSessionViewModel @Inject constructor(
     fun revokeEverything() {
         if (!acquireBusy()) return
         viewModelScope.launch {
+            webRtcSignalingClient?.stopSignalingSession("Emergency revocation")
             screenShareController.stopSharing("Emergency revocation from Remote Support Session screen")
             revokeSessionUseCase("Emergency revocation from Remote Support Session screen")
             localState.update {
@@ -502,5 +680,9 @@ class RemoteSessionViewModel @Inject constructor(
         val isErrorFeedback: Boolean = false,
         val nowEpochMs: Long = System.currentTimeMillis(),
         val lastLaunchedUninstallRequestId: String? = null,
+        val reports: List<SignedDiagnosticReport> = emptyList(),
+        val lastReportVerified: Boolean? = null,
+        val timeline: List<SessionTimelineItem> = emptyList(),
+        val showApprovalSheet: Boolean = false,
     )
 }

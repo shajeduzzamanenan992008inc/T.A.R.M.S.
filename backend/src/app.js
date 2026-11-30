@@ -18,6 +18,9 @@ import {
 import { SqliteStore } from './store.js';
 import { createLogger } from './logger.js';
 import { TelegramGatewayService } from './telegramGateway.js';
+import { AutomationEngine } from './automationEngine.js';
+import { CommandCenterService } from './commandCenter.js';
+import { createAdvancedRoutes } from './advancedRoutes.js';
 
 const ALLOWED_SCOPES = new Set(['DIAGNOSTICS_READ_ONLY', 'SESSION_STATUS_SYNC', 'GUIDED_SCREEN_SHARE']);
 const VALID_UNINSTALL_OUTCOMES = new Set([
@@ -54,12 +57,31 @@ export function createTarmsBackendApp({
   logger = createLogger({ level: config.logLevel }),
 } = {}) {
   const signingKeyPair = loadOrInitServerSigningKeyPair(store, config);
+  const commandCenter = new CommandCenterService({ store, config, now });
   const gateway = new TelegramGatewayService({
     config,
     store,
     now,
     telegramFetch,
+    commandCenter,
     signUninstallPayload: (payload) => signPayloadEcdsaSha256(payload, signingKeyPair.privateKey),
+  });
+  const automationEngine = new AutomationEngine({
+    store,
+    config,
+    gateway,
+    signReportPayload: (payload) => signPayloadEcdsaSha256(payload, signingKeyPair.privateKey),
+    now,
+  });
+  gateway.automationEngine = automationEngine;
+  const advancedRoutes = createAdvancedRoutes({
+    config,
+    store,
+    gateway,
+    automationEngine,
+    commandCenter,
+    signingKeyPair,
+    now,
   });
   const apiLimiter = new SlidingWindowRateLimiter(config.rateLimitWindowMs, config.rateLimitMaxRequests);
 
@@ -288,6 +310,21 @@ export function createTarmsBackendApp({
         return respond(result.status, result.body);
       }
 
+      const handledAdvanced = await advancedRoutes.handleAdvancedRequest({
+        method,
+        pathname,
+        parsedUrl,
+        req,
+        body,
+        authenticateBearer,
+        requestId,
+        nowMs,
+        respond,
+      });
+      if (handledAdvanced !== null) {
+        return handledAdvanced;
+      }
+
       return respond(404, {
         code: 'NOT_FOUND',
         message: 'Endpoint not found.',
@@ -480,6 +517,18 @@ export function createTarmsBackendApp({
 
     const sigPayload = `VERIFY|${device.deviceId}|${codeHash}|${Number(body.clientTimestampEpochMs || 0)}`;
     if (!verifyEcdsaSha256Signature(sigPayload, body.deviceSignatureBase64, device.devicePublicKeyBase64)) {
+      automationEngine.evaluateSuspiciousActivity(
+        {
+          deviceId: device.deviceId,
+          ownerChatId: device.pairedOperatorChatId || '',
+          ruleId: 'INVALID_ECDSA_SIGNATURE',
+          title: 'Invalid Device ECDSA Signature',
+          explanation: `Rejected forged or corrupted ECDSA signature during pairing verification for ${device.deviceModel}.`,
+          evidence: { endpoint: '/v1/pairing/verify' },
+          severity: 'SECURITY_ALERT',
+        },
+        nowMs,
+      );
       return respond(401, { code: 'INVALID_DEVICE_SIGNATURE', message: 'Device ECDSA signature invalid.', requestId, serverTimeEpochMs: nowMs });
     }
 
@@ -511,6 +560,18 @@ export function createTarmsBackendApp({
       if (remaining === 0) {
         challenge.lockedUntilEpochMs = nowMs + config.pairingLockoutMs;
         store.state.consumedCodeHashes[challenge.codeHash] = nowMs;
+        automationEngine.evaluateSuspiciousActivity(
+          {
+            deviceId: device.deviceId,
+            ownerChatId: device.pairedOperatorChatId || '',
+            ruleId: 'REPEATED_FAILED_PAIRING',
+            title: 'Repeated Failed Pairing Attempts',
+            explanation: `Device ${device.deviceModel} exceeded max pairing verification attempts (${challenge.attemptsUsed}).`,
+            evidence: { attemptsUsed: challenge.attemptsUsed },
+            severity: 'SECURITY_ALERT',
+          },
+          nowMs,
+        );
       }
       store.recordAudit(
         {
@@ -699,6 +760,16 @@ export function createTarmsBackendApp({
     pairedSession.tokenExpiresAtEpochMs = nowMs + config.accessTokenTtlMs;
     pairedSession.lastHeartbeatEpochMs = nowMs;
 
+    store.appendTimelineEvent(
+      {
+        sessionId: pairedSession.sessionId,
+        deviceId: device.deviceId,
+        eventType: 'SESSION_STARTED',
+        actor: 'DEVICE_OWNER',
+        summary: `Support session activated with scopes ${reqScopes.join(', ')}.`,
+      },
+      nowMs,
+    );
     store.recordAudit(
       {
         category: 'SESSION',
@@ -865,6 +936,7 @@ export function createTarmsBackendApp({
       .filter((r) => r.deviceId === session.deviceId && r.sessionId === session.sessionId && r.status === 'PENDING_OWNER_APPROVAL' && r.expiresAtEpochMs > nowMs)
       .sort((a, b) => a.issuedAtEpochMs - b.issuedAtEpochMs)[0] || null;
     const pendingUninstall = getPendingUninstallDto(session, nowMs);
+    const pendingCommands = advancedRoutes.getPendingDeliveredCommandsForDevice(session.deviceId, session.sessionId, nowMs);
     store.persist();
 
     return respond(200, {
@@ -889,6 +961,7 @@ export function createTarmsBackendApp({
           }
         : null,
       pendingUninstallRequest: pendingUninstall,
+      pendingCommands,
       message: 'Heartbeat verified.',
     });
   }
@@ -902,6 +975,16 @@ export function createTarmsBackendApp({
     session.status = 'REVOKED';
     session.screenShareActive = false;
     session.revocationReason = redactSecrets(String(body.reason || 'Revoked by device owner'));
+    store.appendTimelineEvent(
+      {
+        sessionId: session.sessionId,
+        deviceId: auth.device.deviceId,
+        eventType: 'SESSION_REVOKED',
+        actor: 'DEVICE_OWNER',
+        summary: session.revocationReason,
+      },
+      nowMs,
+    );
     store.recordAudit(
       {
         category: 'SESSION',
@@ -1195,6 +1278,8 @@ export function createTarmsBackendApp({
     handleRequest,
     store,
     gateway,
+    automationEngine,
+    commandCenter,
     logger,
     close() {
       store.close?.();

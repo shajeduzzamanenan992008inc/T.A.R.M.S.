@@ -145,3 +145,136 @@ export class SlidingWindowRateLimiter {
     return true;
   }
 }
+
+const BASE32_ALPHABET = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ234567';
+
+export function base32Encode(buf) {
+  let bits = 0;
+  let value = 0;
+  let out = '';
+  for (const byte of buf) {
+    value = (value << 8) | byte;
+    bits += 8;
+    while (bits >= 5) {
+      out += BASE32_ALPHABET[(value >>> (bits - 5)) & 31];
+      bits -= 5;
+    }
+  }
+  if (bits > 0) {
+    out += BASE32_ALPHABET[(value << (5 - bits)) & 31];
+  }
+  return out;
+}
+
+export function base32Decode(str) {
+  const cleaned = String(str || '').toUpperCase().replace(/[^A-Z2-7]/g, '');
+  let bits = 0;
+  let value = 0;
+  const bytes = [];
+  for (const ch of cleaned) {
+    const idx = BASE32_ALPHABET.indexOf(ch);
+    if (idx === -1) continue;
+    value = (value << 5) | idx;
+    bits += 5;
+    if (bits >= 8) {
+      bytes.push((value >>> (bits - 8)) & 0xff);
+      bits -= 8;
+    }
+  }
+  return Buffer.from(bytes);
+}
+
+export function generateTotpSecretBase32(bytes = 20) {
+  return base32Encode(crypto.randomBytes(bytes));
+}
+
+export function buildOtpAuthUri({ secretBase32, accountLabel, issuer = 'T.A.R.M.S.' }) {
+  const encIssuer = encodeURIComponent(issuer);
+  const encLabel = encodeURIComponent(`${issuer}:${accountLabel}`);
+  return `otpauth://totp/${encLabel}?secret=${encodeURIComponent(secretBase32)}&issuer=${encIssuer}&algorithm=SHA1&digits=6&period=30`;
+}
+
+export function computeTotpCode(secretBase32, nowMs = Date.now(), stepOffset = 0, periodSec = 30, digits = 6) {
+  const key = base32Decode(secretBase32);
+  const counter = Math.floor(nowMs / 1000 / periodSec) + stepOffset;
+  const buf = Buffer.alloc(8);
+  buf.writeBigUInt64BE(BigInt(counter), 0);
+  const hmac = crypto.createHmac('sha1', key).update(buf).digest();
+  const offset = hmac[hmac.length - 1] & 0x0f;
+  const binary =
+    ((hmac[offset] & 0x7f) << 24) |
+    ((hmac[offset + 1] & 0xff) << 16) |
+    ((hmac[offset + 2] & 0xff) << 8) |
+    (hmac[offset + 3] & 0xff);
+  const otp = binary % 10 ** digits;
+  return String(otp).padStart(digits, '0');
+}
+
+export function verifyTotpCode(secretBase32, candidateCode, nowMs = Date.now(), windowSteps = 1) {
+  const normalized = String(candidateCode || '').replace(/\s+/g, '');
+  if (!/^\d{6}$/.test(normalized) || !secretBase32) return false;
+  for (let step = -windowSteps; step <= windowSteps; step += 1) {
+    const expected = computeTotpCode(secretBase32, nowMs, step);
+    if (timingSafeEqualStr(normalized, expected)) {
+      return true;
+    }
+  }
+  return false;
+}
+
+export function generateBackupCodes(count = 6) {
+  const codes = [];
+  for (let i = 0; i < count; i += 1) {
+    codes.push(crypto.randomBytes(4).toString('hex').toUpperCase());
+  }
+  return codes;
+}
+
+export function generateTurnRestCredentials({
+  turnUrls = [],
+  stunUrls = [],
+  turnSharedSecret = '',
+  subject = 'tarms',
+  nowMs = Date.now(),
+  ttlSec = 600,
+}) {
+  const iceServers = [];
+  if (Array.isArray(stunUrls) && stunUrls.length > 0) {
+    iceServers.push({ urls: stunUrls });
+  }
+  const hasTurn = Array.isArray(turnUrls) && turnUrls.length > 0 && Boolean(turnSharedSecret);
+  let expiresAtEpochMs = nowMs + ttlSec * 1000;
+  if (hasTurn) {
+    const expiryEpochSec = Math.floor(nowMs / 1000) + ttlSec;
+    expiresAtEpochMs = expiryEpochSec * 1000;
+    const username = `${expiryEpochSec}:${String(subject || 'tarms').replace(/:/g, '_')}`;
+    const credential = crypto.createHmac('sha1', turnSharedSecret).update(username).digest('base64');
+    iceServers.push({
+      urls: turnUrls,
+      username,
+      credential,
+    });
+  }
+  return {
+    turnConfigured: hasTurn,
+    stunConfigured: Array.isArray(stunUrls) && stunUrls.length > 0,
+    ttlSeconds: ttlSec,
+    expiresAtEpochMs,
+    iceServers,
+  };
+}
+
+export function canonicalJsonStringify(value) {
+  if (value === null || typeof value !== 'object') {
+    return JSON.stringify(value);
+  }
+  if (Array.isArray(value)) {
+    return `[${value.map((item) => canonicalJsonStringify(item)).join(',')}]`;
+  }
+  const keys = Object.keys(value).sort();
+  return `{${keys
+    .filter((k) => value[k] !== undefined)
+    .map((k) => `${JSON.stringify(k)}:${canonicalJsonStringify(value[k])}`)
+    .join(',')}}`;
+}
+

@@ -19,15 +19,28 @@ export function loadConfig(overrides = {}) {
   const rawLegacyFile = String(env.TARMS_DATA_FILE || '').trim();
   const dataFile = rawLegacyFile ? path.resolve(rawLegacyFile) : null;
 
+  const rawBackupDir = String(env.TARMS_BACKUP_DIR || './data/backups').trim();
+  const backupDir = path.resolve(rawBackupDir);
+  const stunUrlsRaw = String(env.STUN_URLS || '').trim();
+  const stunUrls = stunUrlsRaw
+    ? stunUrlsRaw.split(',').map((s) => s.trim()).filter(Boolean)
+    : [];
+  const turnUrlsRaw = String(env.TURN_URLS || '').trim();
+  const turnUrls = turnUrlsRaw
+    ? turnUrlsRaw.split(',').map((s) => s.trim()).filter(Boolean)
+    : [];
+
   return {
     port: Number(env.PORT || 8443),
     host: String(env.HOST || '127.0.0.1'),
     publicBaseUrl: String(env.PUBLIC_BASE_URL || '').trim().replace(/\/+$/, ''),
     dbFile,
     dataFile,
+    backupDir,
     logLevel: String(env.TARMS_LOG_LEVEL || 'info').trim().toLowerCase(),
     tokenSecret: effectiveSecret,
     hasExplicitTokenSecret: tokenSecret.length >= 16,
+    adminApiSecret: String(env.TARMS_ADMIN_SECRET || '').trim(),
     telegramBotToken: String(env.TELEGRAM_BOT_TOKEN || '').trim(),
     telegramWebhookSecret: String(env.TELEGRAM_WEBHOOK_SECRET || '').trim(),
     allowedChatIds,
@@ -41,6 +54,13 @@ export function loadConfig(overrides = {}) {
     rateLimitMaxRequests: clampInt(env.RATE_LIMIT_MAX_REQUESTS, 120, 5, 10_000),
     maxBodyBytes: clampInt(env.MAX_BODY_BYTES, 65_536, 1024, 1_048_576),
     trustProxy: String(env.TRUST_PROXY || 'true').toLowerCase() === 'true',
+    stunUrls,
+    turnUrls,
+    turnSharedSecret: String(env.TURN_SHARED_SECRET || '').trim(),
+    turnCredentialTtlSec: clampInt(env.TURN_CREDENTIAL_TTL_SEC, 600, 60, 3600),
+    lowBatteryDefaultPct: clampInt(env.LOW_BATTERY_THRESHOLD_PCT, 20, 5, 50),
+    offlineGraceDefaultMs: clampInt(env.OFFLINE_GRACE_MS, 180_000, 30_000, 3_600_000),
+    commandTtlMs: clampInt(env.COMMAND_TTL_MS, 300_000, 30_000, 3_600_000),
   };
 }
 

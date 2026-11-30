@@ -3,7 +3,7 @@ import { loadConfig } from './config.js';
 import { TelegramPoller } from './telegramGateway.js';
 
 const config = loadConfig();
-const { server, gateway, logger, close } = createTarmsBackendApp({ config });
+const { server, gateway, automationEngine, logger, close } = createTarmsBackendApp({ config });
 
 let poller = null;
 if (config.telegramPollingEnabled && config.telegramBotToken) {
@@ -13,6 +13,13 @@ if (config.telegramPollingEnabled && config.telegramBotToken) {
   });
   poller.start();
 }
+
+const automationTimer = setInterval(() => {
+  automationEngine.runTick().catch((err) => {
+    logger.warn('automation_tick_error', { error: err?.message || 'unknown' });
+  });
+}, 30_000);
+automationTimer.unref?.();
 
 server.listen(config.port, config.host, () => {
   logger.info('server_started', {
@@ -28,6 +35,7 @@ server.listen(config.port, config.host, () => {
 function shutdown(signal) {
   logger.info('server_shutdown', { signal });
   poller?.stop();
+  clearInterval(automationTimer);
   const forceTimer = setTimeout(() => {
     server.closeAllConnections?.();
     close();

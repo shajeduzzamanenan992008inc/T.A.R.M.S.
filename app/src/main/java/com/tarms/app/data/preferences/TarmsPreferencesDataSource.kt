@@ -54,6 +54,11 @@ class TarmsPreferencesDataSource internal constructor(
             telemetryOptIn = prefs[KEY_TELEMETRY_OPT_IN] ?: false,
             onboardingCompleted = prefs[KEY_ONBOARDING_DONE] ?: false,
             backendEndpointUrl = prefs[KEY_BACKEND_URL] ?: "",
+            requireBiometricForSensitiveActions = prefs[KEY_BIOMETRIC_REQUIRED] ?: false,
+            appInventoryConsentGranted = prefs[KEY_APP_INVENTORY_CONSENT] ?: false,
+            periodicTelemetryReportEnabled = prefs[KEY_PERIODIC_REPORT_ENABLED] ?: false,
+            lowBatteryThresholdPct = prefs[KEY_LOW_BATTERY_THRESHOLD] ?: 20,
+            offlineGraceSeconds = prefs[KEY_OFFLINE_GRACE_SEC] ?: 180,
         )
     }
 
@@ -178,6 +183,25 @@ class TarmsPreferencesDataSource internal constructor(
 
     suspend fun setBackendEndpointUrl(url: String) {
         dataStore.edit { it[KEY_BACKEND_URL] = url }
+    }
+
+    suspend fun setRequireBiometricForSensitiveActions(enabled: Boolean) {
+        dataStore.edit { it[KEY_BIOMETRIC_REQUIRED] = enabled }
+    }
+
+    suspend fun setAppInventoryConsentGranted(granted: Boolean) {
+        dataStore.edit { it[KEY_APP_INVENTORY_CONSENT] = granted }
+    }
+
+    suspend fun setPeriodicTelemetryReportEnabled(enabled: Boolean) {
+        dataStore.edit { it[KEY_PERIODIC_REPORT_ENABLED] = enabled }
+    }
+
+    suspend fun setAlertThresholdPreferences(lowBatteryPct: Int, offlineGraceSeconds: Int) {
+        dataStore.edit {
+            it[KEY_LOW_BATTERY_THRESHOLD] = lowBatteryPct.coerceIn(5, 90)
+            it[KEY_OFFLINE_GRACE_SEC] = offlineGraceSeconds.coerceIn(30, 86_400)
+        }
     }
 
     suspend fun saveConsent(record: ConsentRecord) {
@@ -332,5 +356,10 @@ class TarmsPreferencesDataSource internal constructor(
         val KEY_TG_CHAT_TYPE = stringPreferencesKey("tg_chat_type")
         val KEY_TG_MODE = stringPreferencesKey("tg_mode")
         val KEY_TG_VERIFIED_AT = longPreferencesKey("tg_verified_at")
+        val KEY_BIOMETRIC_REQUIRED = booleanPreferencesKey("biometric_required_sensitive")
+        val KEY_APP_INVENTORY_CONSENT = booleanPreferencesKey("app_inventory_consent")
+        val KEY_PERIODIC_REPORT_ENABLED = booleanPreferencesKey("periodic_report_enabled")
+        val KEY_LOW_BATTERY_THRESHOLD = intPreferencesKey("low_battery_threshold_pct")
+        val KEY_OFFLINE_GRACE_SEC = intPreferencesKey("offline_grace_seconds")
     }
 }

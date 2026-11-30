@@ -21,6 +21,7 @@ const DEVICE_UNINSTALL_REQUEST_TTL_MS = 120_000;
 export const ALLOWED_TELEGRAM_COMMANDS = new Set([
   '/start',
   '/help',
+  '/menu',
   '/status',
   '/devices',
   '/device_info',
@@ -28,6 +29,11 @@ export const ALLOWED_TELEGRAM_COMMANDS = new Set([
   '/session',
   '/revoke',
   '/uninstall',
+  '/commands',
+  '/alerts',
+  '/security',
+  '/reports',
+  '/groups',
 ]);
 
 export function createDefaultTelegramFetch() {
@@ -51,11 +57,15 @@ export class TelegramGatewayService {
     now = () => Date.now(),
     telegramFetch = createDefaultTelegramFetch(),
     signUninstallPayload = null,
+    commandCenter = null,
+    automationEngine = null,
   }) {
     this.config = config;
     this.store = store;
     this.now = now;
     this.telegramFetch = telegramFetch;
+    this.commandCenter = commandCenter;
+    this.automationEngine = automationEngine;
     if (typeof signUninstallPayload === 'function') {
       this.signUninstallPayload = signUninstallPayload;
     } else {
@@ -450,16 +460,159 @@ export class TelegramGatewayService {
       return {
         ok: true,
         command: cmd,
+        replyMarkup: this.buildMainMenuMarkup(chatId, arg, nowMs),
         replyText: [
           'T.A.R.M.S. Authorized Gateway Commands:',
+          '/menu [deviceId] — Open interactive Command Center keyboard',
           '/devices — List your authorized paired devices & management controls',
           '/status [deviceId] — Check device pairing & session health',
           '/device_info [deviceId] — View latest owner-approved hardware snapshot',
           '/diagnostics [deviceId] — Request an owner-approved diagnostic snapshot',
           '/session [deviceId] — Inspect active support session & expiry',
+          '/commands [deviceId] — Inspect queued commands & pending approvals',
+          '/alerts — View open battery/offline/security alerts',
+          '/security — View 2FA, grants & suspicious activity events',
+          '/reports — View latest signed canonical diagnostic reports',
+          '/groups — List fleet groups & device assignments',
           '/revoke <deviceId|sessionId> — Immediately revoke active session',
           '/uninstall [deviceId] — Start two-step owner-confirmed uninstall prompt',
         ].join('\n'),
+      };
+    }
+
+    if (cmd === '/menu') {
+      const ownedDevices = this.getDevicesForOperator(chatId);
+      const selectedId = arg || ownedDevices[0]?.deviceId || '';
+      return {
+        ok: true,
+        command: cmd,
+        replyMarkup: this.buildMainMenuMarkup(chatId, selectedId, nowMs),
+        replyText: [
+          'T.A.R.M.S. Control Center',
+          `Authorized devices: ${ownedDevices.length}`,
+          selectedId ? `Target: ${selectedId}` : 'Tap a control below to inspect fleet health, alerts, sessions, or reports.',
+        ].join('\n'),
+      };
+    }
+
+    if (cmd === '/alerts') {
+      const openAlerts = Object.values(this.store.state.alertEvents || {})
+        .filter((a) => (!a.ownerChatId || a.ownerChatId === chatId) && a.state === 'OPEN')
+        .sort((a, b) => b.createdAtEpochMs - a.createdAtEpochMs)
+        .slice(0, 8);
+      if (openAlerts.length === 0) {
+        return {
+          ok: true,
+          command: cmd,
+          alerts: [],
+          replyMarkup: this.buildMainMenuMarkup(chatId, arg, nowMs),
+          replyText: 'No open alerts for your devices.',
+        };
+      }
+      const inlineRows = openAlerts.slice(0, 4).map((a) => [
+        {
+          text: `Ack: ${a.title.slice(0, 28)}`,
+          callback_data: this.issueCallbackNonce(chatId, `ALERT_ACK:${a.alertId}`, nowMs),
+        },
+      ]);
+      inlineRows.push([{ text: 'Main Menu', callback_data: this.issueCallbackNonce(chatId, 'MENU_HOME', nowMs) }]);
+      return {
+        ok: true,
+        command: cmd,
+        alerts: openAlerts.map((a) => a.alertId),
+        replyMarkup: { inline_keyboard: inlineRows },
+        replyText: `Open Alerts (${openAlerts.length}):\n${openAlerts.map((a) => `• [${a.severity}] ${a.title}: ${a.message}`).join('\n')}`,
+      };
+    }
+
+    if (cmd === '/security') {
+      const factor = (this.store.state.ownerSecurityFactors || {})[chatId];
+      const grants = Object.values(this.store.state.timeLimitedGrants || {})
+        .filter((g) => (!g.ownerChatId || g.ownerChatId === chatId) && !g.revoked && g.expiresAtEpochMs > nowMs);
+      const secEvents = Object.values(this.store.state.securityEvents || {})
+        .filter((e) => !e.ownerChatId || e.ownerChatId === chatId)
+        .sort((a, b) => b.createdAtEpochMs - a.createdAtEpochMs)
+        .slice(0, 5);
+      return {
+        ok: true,
+        command: cmd,
+        totpEnabled: Boolean(factor?.totpEnabled && factor?.totpVerified),
+        activeGrantCount: grants.length,
+        securityEventCount: secEvents.length,
+        replyMarkup: this.buildMainMenuMarkup(chatId, arg, nowMs),
+        replyText: [
+          'T.A.R.M.S. Security Center:',
+          `Owner 2FA (TOTP): ${factor?.totpEnabled && factor?.totpVerified ? 'ENABLED' : 'NOT CONFIGURED'}`,
+          `Active Time-Limited Grants: ${grants.length}`,
+          `Recent Security Rule Events: ${secEvents.length}`,
+          ...secEvents.map((e) => `• [${e.severity}] ${e.title}: ${e.explanation}`),
+        ].join('\n'),
+      };
+    }
+
+    if (cmd === '/reports') {
+      const runs = Object.values(this.store.state.reportRuns || {})
+        .filter((r) => !r.ownerChatId || r.ownerChatId === chatId)
+        .sort((a, b) => b.createdAtEpochMs - a.createdAtEpochMs)
+        .slice(0, 5);
+      if (runs.length === 0) {
+        return {
+          ok: true,
+          command: cmd,
+          reports: [],
+          replyMarkup: this.buildMainMenuMarkup(chatId, arg, nowMs),
+          replyText: 'No signed diagnostic reports generated yet.',
+        };
+      }
+      return {
+        ok: true,
+        command: cmd,
+        reports: runs.map((r) => r.runId),
+        replyMarkup: this.buildMainMenuMarkup(chatId, arg, nowMs),
+        replyText: [
+          'Latest Signed Diagnostic Reports:',
+          ...runs.map((r) => `• ${r.runId} (${r.cadence}) · devices=${r.summary?.deviceCount ?? 0} · sha256=${r.signedDigestHex.slice(0, 12)}…`),
+        ].join('\n'),
+      };
+    }
+
+    if (cmd === '/groups') {
+      const groups = Object.values(this.store.state.deviceGroups || {})
+        .filter((g) => !g.ownerChatId || g.ownerChatId === chatId);
+      const members = Object.values(this.store.state.deviceGroupMembers || {});
+      return {
+        ok: true,
+        command: cmd,
+        groups: groups.map((g) => g.groupId),
+        replyMarkup: this.buildMainMenuMarkup(chatId, arg, nowMs),
+        replyText: groups.length === 0
+          ? 'No device groups defined yet.'
+          : `Device Groups (${groups.length}):\n${groups.map((g) => `• ${g.name} (${members.filter((m) => m.groupId === g.groupId).length} devices)`).join('\n')}`,
+      };
+    }
+
+    if (cmd === '/commands') {
+      const ownedIds = new Set(this.getDevicesForOperator(chatId).map((d) => d.deviceId));
+      const cmds = Object.values(this.store.state.commands || {})
+        .filter((c) => ownedIds.has(c.deviceId) && (!arg || c.deviceId === arg))
+        .sort((a, b) => b.createdAtEpochMs - a.createdAtEpochMs)
+        .slice(0, 8);
+      const inlineRows = cmds
+        .filter((c) => c.status === 'PENDING')
+        .slice(0, 4)
+        .map((c) => [
+          { text: `Authorize ${c.commandType.slice(0, 14)}`, callback_data: this.issueCallbackNonce(chatId, `CMD_APPROVE:${c.commandId}`, nowMs) },
+          { text: 'Reject', callback_data: this.issueCallbackNonce(chatId, `CMD_REJECT:${c.commandId}`, nowMs) },
+        ]);
+      inlineRows.push([{ text: 'Main Menu', callback_data: this.issueCallbackNonce(chatId, 'MENU_HOME', nowMs) }]);
+      return {
+        ok: true,
+        command: cmd,
+        commands: cmds.map((c) => c.commandId),
+        replyMarkup: { inline_keyboard: inlineRows },
+        replyText: cmds.length === 0
+          ? 'No queued commands for your devices.'
+          : `Command Center Queue (${cmds.length}):\n${cmds.map((c) => `• ${c.commandId.slice(0, 14)} · ${c.commandType} [${c.status}]`).join('\n')}`,
       };
     }
 
@@ -763,6 +916,10 @@ export class TelegramGatewayService {
     const data = String(cq.data || '').trim();
     const ownedDevices = this.getDevicesForOperator(chatId);
 
+    if (data.startsWith('cb_')) {
+      return this.handleSignedNonceCallback(data, chatId, nowMs);
+    }
+
     if (data.startsWith('uninst:req:')) {
       const targetDeviceId = data.slice('uninst:req:'.length).trim();
       const resolution = this.resolveTargetDevice(targetDeviceId, chatId, ownedDevices, false);
@@ -956,6 +1113,215 @@ export class TelegramGatewayService {
       toastText: 'Unsupported action.',
       replyText: 'Unsupported callback action.',
     };
+  }
+
+  issueCallbackNonce(chatId, action, nowMs = this.now(), targetDeviceId = '') {
+    const nonce = `cb_${crypto.randomBytes(8).toString('hex')}`;
+    this.store.state.telegramCallbackNonces = this.store.state.telegramCallbackNonces || {};
+    this.store.state.telegramCallbackNonces[nonce] = {
+      nonce,
+      ownerChatId: String(chatId),
+      action: String(action),
+      targetDeviceId: String(targetDeviceId || ''),
+      expiresAtEpochMs: nowMs + TELEGRAM_CONFIRM_TTL_MS,
+      consumed: false,
+    };
+    return nonce;
+  }
+
+  buildMainMenuMarkup(chatId, deviceId = '', nowMs = this.now()) {
+    const targetSuffix = deviceId ? `:${deviceId}` : '';
+    return {
+      inline_keyboard: [
+        [
+          { text: 'Dashboard', callback_data: this.issueCallbackNonce(chatId, `MENU_STATUS${targetSuffix}`, nowMs, deviceId) },
+          { text: 'Devices', callback_data: this.issueCallbackNonce(chatId, 'MENU_DEVICES', nowMs) },
+        ],
+        [
+          { text: 'Device Info', callback_data: this.issueCallbackNonce(chatId, `MENU_DEVICE_INFO${targetSuffix}`, nowMs, deviceId) },
+          { text: 'Diagnostics', callback_data: this.issueCallbackNonce(chatId, `MENU_DIAGNOSTICS${targetSuffix}`, nowMs, deviceId) },
+        ],
+        [
+          { text: 'Sessions', callback_data: this.issueCallbackNonce(chatId, `MENU_SESSIONS${targetSuffix}`, nowMs, deviceId) },
+          { text: 'Security', callback_data: this.issueCallbackNonce(chatId, 'MENU_SECURITY', nowMs) },
+        ],
+        [
+          { text: 'Reports', callback_data: this.issueCallbackNonce(chatId, 'MENU_REPORTS', nowMs) },
+          { text: 'Help', callback_data: this.issueCallbackNonce(chatId, 'MENU_HELP', nowMs) },
+        ],
+      ],
+    };
+  }
+
+  async handleSignedNonceCallback(nonce, chatId, nowMs) {
+    const record = (this.store.state.telegramCallbackNonces || {})[nonce];
+    if (!record) {
+      return {
+        ok: false,
+        httpStatus: 404,
+        code: 'CALLBACK_NONCE_NOT_FOUND',
+        toastText: 'Menu action expired or unknown.',
+        replyText: 'Action token not found. Use /menu to refresh buttons.',
+      };
+    }
+    if (record.ownerChatId !== chatId) {
+      this.store.recordAudit(
+        {
+          category: 'SECURITY',
+          severity: 'SECURITY_ALERT',
+          deviceId: record.targetDeviceId || '',
+          title: 'Cross-Operator Menu Callback Blocked',
+          detail: `Blocked ${maskChatId(chatId)} from using callback nonce owned by another operator.`,
+        },
+        nowMs,
+      );
+      return {
+        ok: false,
+        httpStatus: 403,
+        code: 'CROSS_DEVICE_FORBIDDEN',
+        toastText: 'Unauthorized action token.',
+        replyText: 'Access denied: callback token belongs to a different operator.',
+      };
+    }
+    if (record.consumed) {
+      return {
+        ok: false,
+        httpStatus: 409,
+        code: 'CALLBACK_NONCE_REPLAY',
+        toastText: 'Button already used.',
+        replyText: 'Single-use callback token already consumed. Open /menu for fresh actions.',
+      };
+    }
+    if (nowMs >= record.expiresAtEpochMs) {
+      record.consumed = true;
+      this.store.persist();
+      return {
+        ok: false,
+        httpStatus: 410,
+        code: 'CALLBACK_NONCE_EXPIRED',
+        toastText: 'Button expired.',
+        replyText: 'Menu action token expired. Run /menu for fresh buttons.',
+      };
+    }
+
+    record.consumed = true;
+    this.store.persist();
+
+    const [verb, arg1 = '', arg2 = ''] = String(record.action).split(':');
+    const targetDeviceId = arg1 || record.targetDeviceId || '';
+    switch (verb) {
+      case 'MENU_HOME':
+        return { ...(await this.executeAllowlistedCommand('/menu', targetDeviceId, chatId, nowMs)), toastText: 'Menu refreshed' };
+      case 'MENU_DEVICES':
+        return { ...(await this.executeAllowlistedCommand('/devices', '', chatId, nowMs)), toastText: 'Devices loaded' };
+      case 'MENU_STATUS':
+        return { ...(await this.executeAllowlistedCommand('/status', targetDeviceId, chatId, nowMs)), toastText: 'Status loaded' };
+      case 'MENU_DEVICE_INFO':
+        return { ...(await this.executeAllowlistedCommand('/device_info', targetDeviceId, chatId, nowMs)), toastText: 'Device info loaded' };
+      case 'MENU_DIAGNOSTICS':
+        return { ...(await this.executeAllowlistedCommand('/diagnostics', targetDeviceId, chatId, nowMs)), toastText: 'Diagnostics queued' };
+      case 'MENU_SESSIONS':
+        return { ...(await this.executeAllowlistedCommand('/session', targetDeviceId, chatId, nowMs)), toastText: 'Session status' };
+      case 'MENU_SECURITY':
+        return { ...(await this.executeAllowlistedCommand('/security', '', chatId, nowMs)), toastText: 'Security overview' };
+      case 'MENU_REPORTS':
+        return { ...(await this.executeAllowlistedCommand('/reports', '', chatId, nowMs)), toastText: 'Signed reports' };
+      case 'MENU_HELP':
+        return { ...(await this.executeAllowlistedCommand('/help', '', chatId, nowMs)), toastText: 'Help guide' };
+      case 'ALERT_ACK': {
+        const alert = (this.store.state.alertEvents || {})[arg1];
+        if (!alert || (alert.ownerChatId && alert.ownerChatId !== chatId)) {
+          return { ok: false, httpStatus: 404, code: 'ALERT_NOT_FOUND', toastText: 'Alert not found.', replyText: 'Alert not found.' };
+        }
+        alert.state = 'ACKNOWLEDGED';
+        alert.acknowledgedAtEpochMs = nowMs;
+        this.store.persist();
+        return {
+          ok: true,
+          toastText: 'Alert acknowledged',
+          replyMarkup: this.buildMainMenuMarkup(chatId, alert.deviceId || '', nowMs),
+          replyText: `Acknowledged alert ${alert.alertId}: ${alert.title}`,
+        };
+      }
+      case 'CMD_APPROVE':
+      case 'CMD_REJECT': {
+        if (!this.commandCenter) {
+          return { ok: false, httpStatus: 503, code: 'COMMAND_CENTER_UNAVAILABLE', toastText: 'Command center unavailable.', replyText: 'Command center service unavailable.' };
+        }
+        const nextStatus = verb === 'CMD_APPROVE' ? 'AUTHORIZED' : 'REJECTED';
+        const res = this.commandCenter.transitionCommand(arg1, nextStatus, {
+          ownerChatId: chatId,
+          summary: verb === 'CMD_APPROVE' ? 'Authorized via Telegram inline menu' : 'Rejected via Telegram inline menu',
+        }, nowMs);
+        if (!res.ok) {
+          return { ok: false, httpStatus: res.status, code: res.code, toastText: res.message.slice(0, 80), replyText: res.message };
+        }
+        return {
+          ok: true,
+          commandId: res.command.commandId,
+          status: res.command.status,
+          toastText: `Command ${res.command.status}`,
+          replyMarkup: this.buildMainMenuMarkup(chatId, res.command.deviceId, nowMs),
+          replyText: `Command ${res.command.commandType} (${res.command.commandId}) -> ${res.command.status}.`,
+        };
+      }
+      case 'CMD_EXEC': {
+        if (!this.commandCenter) {
+          return { ok: false, httpStatus: 503, code: 'COMMAND_CENTER_UNAVAILABLE', toastText: 'Command center unavailable.', replyText: 'Command center service unavailable.' };
+        }
+        const enq = this.commandCenter.enqueueCommand({
+          deviceId: arg2 || record.targetDeviceId,
+          ownerChatId: chatId,
+          commandType: arg1,
+          source: 'TELEGRAM',
+          autoAuthorize: false,
+        }, nowMs);
+        if (!enq.ok) {
+          return { ok: false, httpStatus: enq.status, code: enq.code, toastText: enq.message.slice(0, 80), replyText: enq.message };
+        }
+        return {
+          ok: true,
+          commandId: enq.command.commandId,
+          status: enq.command.status,
+          toastText: `Queued ${enq.command.commandType}`,
+          replyMarkup: {
+            inline_keyboard: [[
+              { text: 'Authorize', callback_data: this.issueCallbackNonce(chatId, `CMD_APPROVE:${enq.command.commandId}`, nowMs) },
+              { text: 'Reject', callback_data: this.issueCallbackNonce(chatId, `CMD_REJECT:${enq.command.commandId}`, nowMs) },
+            ]],
+          },
+          replyText: `Command ${enq.command.commandType} queued (${enq.command.commandId}). Status: ${enq.command.status}.`,
+        };
+      }
+      default:
+        return {
+          ok: false,
+          httpStatus: 400,
+          code: 'CALLBACK_NOT_ALLOWED',
+          toastText: 'Unsupported menu action.',
+          replyText: 'Unsupported callback action.',
+        };
+    }
+  }
+
+  async sendAlertMessage(chatId, alert) {
+    const conn = Object.values(this.store.state.telegramConnections).find((c) => !c.revoked && c.chatId === String(chatId));
+    const token = this.resolveBotToken(conn);
+    if (!token || !chatId || !alert) return false;
+    const ackNonce = this.issueCallbackNonce(String(chatId), `ALERT_ACK:${alert.alertId}`, this.now(), alert.deviceId || '');
+    const text = `[T.A.R.M.S. ${alert.severity}] ${alert.title}\n${alert.message}`;
+    try {
+      const res = await this.callTelegramApi(token, 'sendMessage', {
+        chat_id: String(chatId),
+        text,
+        reply_markup: {
+          inline_keyboard: [[{ text: 'Acknowledge Alert', callback_data: ackNonce }]],
+        },
+      });
+      return Boolean(res.ok && res.json?.ok);
+    } catch {
+      return false;
+    }
   }
 
   isChatAuthorized(chatId) {

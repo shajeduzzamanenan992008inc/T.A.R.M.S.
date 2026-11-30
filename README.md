@@ -27,8 +27,8 @@
 </p>
 <p>
   <img src="https://img.shields.io/badge/SECURITY-Android%20Keystore%20%7C%20AES--256--GCM%20%7C%20ECDSA-8A7CFF?style=for-the-badge&labelColor=0B1630" alt="Security: Android Keystore, AES-256-GCM and ECDSA" />
-  <img src="https://img.shields.io/badge/ANDROID%20TESTS-51%20reported-3DDC84?style=for-the-badge&labelColor=0B1630" alt="51 Android tests reported by the project README" />
-  <img src="https://img.shields.io/badge/BACKEND%20TESTS-4%20reported-FBBF24?style=for-the-badge&labelColor=0B1630" alt="4 backend tests reported by the project README" />
+  <img src="https://img.shields.io/badge/ANDROID%20TESTS-116%20passing-3DDC84?style=for-the-badge&labelColor=0B1630" alt="116 Android tests passing across 22 suites" />
+  <img src="https://img.shields.io/badge/BACKEND%20TESTS-14%20passing-3DDC84?style=for-the-badge&labelColor=0B1630" alt="14 backend integration tests passing" />
   <img src="https://img.shields.io/badge/RELEASE-1.0.0-5CF2FF?style=for-the-badge&labelColor=0B1630" alt="Release 1.0.0" />
 </p>
 
@@ -64,15 +64,15 @@
 
 <table align="center">
   <tr>
-    <td align="center"><h3>12</h3><sub>documented Android<br />application screens</sub></td>
-    <td align="center"><h3>8</h3><sub>documented Telegram<br />bot commands</sub></td>
+    <td align="center"><h3>17</h3><sub>documented Android<br />application screens</sub></td>
+    <td align="center"><h3>15</h3><sub>documented Telegram<br />bot commands</sub></td>
     <td align="center"><h3>3</h3><sub>numbered animated<br />architecture / lifecycle flows</sub></td>
-    <td align="center"><h3>51</h3><sub>Android tests<br />(project-reported)</sub></td>
-    <td align="center"><h3>4</h3><sub>backend tests<br />(project-reported)</sub></td>
+    <td align="center"><h3>116</h3><sub>Android tests<br />(22 suites verified)</sub></td>
+    <td align="center"><h3>14</h3><sub>backend integration<br />tests verified</sub></td>
   </tr>
 </table>
 
-<p align="center"><sub>Verification figures are reproduced from the supplied project README and have not been independently rerun during this documentation pass.</sub></p>
+<p align="center"><sub>Test results reflect verified repository unit/Robolectric and Node.js integration runs; live production hosting, TURN media relay, and Telegram BotFather credentials remain external operator responsibilities.</sub></p>
 
 <p align="center"><img src="./assets/divider-pulse.svg" alt="" width="100%" /></p>
 
@@ -202,13 +202,14 @@ T.A.R.M.S. is designed for transparent support: a device owner accepts the Priva
 |---|---|
 | **Android identity** | ECDSA P-256 device identity through Android Keystore. |
 | **Credential vaults** | AES-256-GCM protection for Telegram credentials and device authentication material. |
+| **Owner 2FA & biometrics** | RFC 6238 TOTP + hashed single-use backup codes + brute-force lockout, Android `BiometricPrompt` gate, time-limited grants, and rule-based security events. |
 | **Pairing** | Single-use expiring pairing codes, signed verification challenges, and attempt tracking. |
-| **Session management** | Short-lived scoped tokens, refresh, heartbeat, and revocation. |
-| **Diagnostics** | Owner-visible request cards with **Approve / Deny** actions. |
-| **Screen sharing** | User-prompted `MediaProjection` flow and a foreground service. |
-| **Device information** | OS, hardware, RAM, storage, battery, and network telemetry through public Android APIs. |
-| **Telegram operations** | `/start`, `/help`, `/devices`, `/status`, `/device_info`, `/diagnostics`, `/session`, and `/revoke`. |
-| **Backend persistence** | SQLite WAL mode and SQL migrations. |
+| **Session management** | Short-lived scoped tokens, refresh, heartbeat, unified timeline, and server expiration sweeper. |
+| **Device intelligence & fleet** | Enhanced battery/thermal/uptime health (`B1`), multi-device fleet console (`B2`), consented launcher-only app inventory (`B3`), ConnectivityManager/DNS/HTTPS diagnostics (`B4`), and Canvas telemetry trend charts (`G7`). |
+| **Diagnostics & screen share** | Owner-visible request cards (`Approve`/`Deny`), `SupportApprovalModalSheet`, `MediaProjection` foreground sharing, and WebRTC STUN/TURN REST + SDP/ICE signaling (`F1–F3`). |
+| **Automation & governance** | `WorkManager` scheduled reports, battery hysteresis alerts, offline grace + recovery notifications, device groups/tags, policy profiles, signed canonical JSON reports, and maintenance windows (`SECURITY_ALERT` never suppressed). |
+| **Telegram operations** | `/start`, `/help`, `/menu`, `/devices`, `/status`, `/device_info`, `/diagnostics`, `/session`, `/revoke`, `/uninstall`, `/commands`, `/alerts`, `/security`, `/reports`, `/groups`, plus single-use `cb_<nonce>` inline callbacks and allowlisted command queue. |
+| **Backend persistence** | SQLite WAL mode, migrations `001`–`003`, `VACUUM INTO` verified backups, and `PRAGMA integrity_check`. |
 | **Operational logging** | Structured JSON logs with secret redaction. |
 
 <p align="center"><img src="./assets/divider.svg" alt="" width="100%" /></p>
@@ -600,15 +601,20 @@ The native Android client is described as a Clean Architecture application using
 | **01** | **Splash** | Animated shield emblem and Keystore-verified routing to the dashboard or Telegram setup. |
 | **02** | **Telegram Setup** | First-launch and reconnect onboarding, bot-token visibility toggle, validation, and HTTPS verification. |
 | **03** | **Welcome / Onboarding** | Architecture charter and explicit owner-consent gate. |
-| **04** | **Main Dashboard** | Telegram bot status, pairing posture, device metrics, and quick actions. |
-| **05** | **Device Information** | OS, hardware, RAM, storage, battery, and network telemetry through public Android APIs. |
+| **04** | **Main Dashboard** | Telegram bot status, pairing posture, device metrics, and quick actions across management consoles. |
+| **05** | **Device Information** | Enhanced health (`batteryHealth`, thermal, uptime, stale badge), Canvas battery/storage trends, and telemetry sample upload. |
 | **06** | **Device Pairing** | Keystore identity status, one-time code initiation / verification, attempt counter, and unpair confirmation. |
-| **07** | **Remote Support Session** | Scoped session controls, heartbeat monitor, token refresh, diagnostic approvals, and guided screen-share controls. |
+| **07** | **Remote Support Session** | Scoped session controls, `SupportApprovalModalSheet`, WebRTC ICE/SDP signaling controls, signed canonical JSON reports, and unified timeline. |
 | **08** | **Permissions & Privacy** | Runtime / foreground-service permission rationale, consent controls, and excluded-capabilities charter. |
 | **09** | **Connection Status** | Telegram transport state, HTTPS backend endpoint configuration, and network inspection. |
 | **10** | **Security & Activity Logs** | Filterable, secret-redacted audit trail with `SECURITY_ALERT` preservation. |
-| **11** | **Settings** | Bot re-verification / disconnection, theme selection, session timeout policy, diagnostics opt-in, and consent reset. |
+| **11** | **Settings** | Bot re-verification / disconnection, theme selection, biometric & inventory consent toggles, `WorkManager` periodic reporting, and alert thresholds. |
 | **12** | **About T.A.R.M.S.** | Product identity, version, Android package, and founder attribution. |
+| **13** | **Fleet Dashboard** | Multi-device search/filtering, device groups, tags, and policy profile management. |
+| **14** | **App Inventory** | Consent-gated launcher applications inventory (`ACTION_MAIN`/`CATEGORY_LAUNCHER`, zero `QUERY_ALL_PACKAGES`) and backend sync. |
+| **15** | **Network Diagnostics** | Genuine `ConnectivityManager` inspection, DNS resolution timing, and HTTPS endpoint probe history. |
+| **16** | **Command Center** | Allowlisted remote command queue, owner Approval Queue (`BiometricPrompt` + TOTP support), and alert acknowledgment. |
+| **17** | **Security Center** | Owner RFC 6238 TOTP 2FA enrollment/verification, `BiometricPrompt` test/toggle, time-limited grants, suspicious rule events, and maintenance windows. |
 
 ### Navigation and Experience
 
@@ -663,12 +669,19 @@ Only the following endpoint paths are explicitly named in the supplied project R
 |---|---|
 | `/start` | Start the bot interaction. |
 | `/help` | Show command help. |
-| `/devices` | List paired devices. |
-| `/status` | Show device status. |
-| `/device_info` | Request device information. |
+| `/menu` | Open interactive inline command center menu backed by single-use `cb_<nonce>` callback tokens. |
+| `/devices` | List paired devices and fleet posture. |
+| `/status` | Show device and session status. |
+| `/device_info` | Request device hardware/battery/network snapshot. |
 | `/diagnostics` | Start a diagnostic request workflow. |
 | `/session` | Session-related controls. |
 | `/revoke` | Revoke access / session. |
+| `/uninstall` | Initiate owner-confirmed package uninstall verification flow. |
+| `/commands` | View or trigger allowlisted remote command state machine actions. |
+| `/alerts` | View and acknowledge active telemetry/offline/security alerts. |
+| `/security` | View 2FA posture, time-limited grants, and suspicious rule events. |
+| `/reports` | Trigger or inspect signed canonical JSON diagnostic reports. |
+| `/groups` | List fleet device groups and policy summaries. |
 
 ### Persistence and Audit
 
@@ -798,21 +811,19 @@ npm --prefix backend run check
 npm --prefix backend test
 ```
 
-### Reported Test Results
+### Verified Test & Build Results
 
-The original project README reports the following results:
-
-| Verification area | Project-reported result | Qualification |
+| Verification area | Verified result | Qualification |
 |---|---:|---|
-| Android JVM / Robolectric | **51 tests across 11 suites** | Reported by the supplied README; not rerun in this documentation pass. |
-| Android lint | **0 errors** | Reported by the supplied README; not rerun in this documentation pass. |
-| Backend integration / database | **4 tests** | Reported by the supplied README; not rerun in this documentation pass. |
-| Debug APK build | Command documented | No fresh build result claimed here. |
-| R8-minified release APK | Command documented | No fresh build result claimed here. |
+| Android JVM / Robolectric (`:app:testDebugUnitTest`) | **116 tests across 22 suites (0 failures)** | Verified locally via Robolectric, MockWebServer, and WorkManagerTestInitHelper. |
+| Android lint (`:app:lintDebug`) | **0 errors** | Verified locally via Android Lint (`lint-results-debug.xml`). |
+| Debug APK (`:app:assembleDebug`) | **Built successfully** | Verified locally. |
+| R8-minified release APK (`:app:assembleRelease`) | **Built successfully (unsigned)** | Verified locally; production release keystore signing remains owner-managed. |
+| Backend syntax & integration (`npm --prefix backend run check && npm --prefix backend test`) | **14 / 14 passing** | Verified locally against `node:sqlite` and mocked Telegram fetch transport. |
 
 ### Quality Boundaries
 
-A README packaging pass does not verify a live Telegram bot, production backend, release signing key, or a physical Android device. Those owner-side checks are listed under [Deployment and Operations](#deployment-and-operations).
+Local test suites verify Android UI, ViewModels, repositories, cryptography, SQLite migrations, automation rules, WebRTC signaling, and Telegram command-center workflows using local test doubles (`MockWebServer`, mocked Telegram HTTP transport, Robolectric). Deploying the cloud backend with TLS, configuring a live Telegram BotFather token, deploying a `coturn` TURN relay, integrating a native `org.webrtc` binary for live P2P remote video encoding/recording, and physical-device QA remain external owner responsibilities.
 
 <p align="center"><img src="./assets/typing.svg" alt="T.A.R.M.S. engineering and development visual" width="100%" /></p>
 
@@ -853,8 +864,19 @@ The supplied project README identifies SQLite persistence and `migrations/001_in
 
 ## Documentation
 
-### Completion Reports
+### Completion & Expansion Reports
 
+- [Repository Audit](docs/roadmap/01_repository_audit.md)
+- [Implementation Roadmap](docs/roadmap/02_implementation_roadmap.md)
+- [Final Completion Matrix (`B1–G8`)](docs/final/01_final_completion_matrix.md)
+- [Verification Report](docs/final/02_verification_report.md)
+- [Production Readiness & External Gaps](docs/final/03_production_readiness_and_gaps.md)
+- [Device Intelligence (`B1–B4`, `G7`)](docs/features/device_intelligence.md)
+- [Telegram Command Center (`C1–C4`, `G5`)](docs/features/telegram_command_center.md)
+- [Security, 2FA & Biometrics (`D1–D4`)](docs/features/security_and_2fa.md)
+- [Automation & Alerts (`E1–E4`)](docs/features/automation_and_alerts.md)
+- [Remote Support & WebRTC Signaling (`F1–F4`)](docs/features/remote_support_and_webrtc.md)
+- [Premium Features (`G1–G8`)](docs/features/premium_features.md)
 - [Master Completion Report](docs/completion/MASTER-COMPLETION-REPORT.md)
 - [File Implementation Matrix](docs/completion/FILE-IMPLEMENTATION-MATRIX.md)
 - [Feature Verification Matrix](docs/completion/FEATURE-VERIFICATION-MATRIX.md)

@@ -79,9 +79,10 @@ test('SQLite schema migrations, WAL mode, integrity probe, and restart persisten
     // Verify raw SQLite tables & migrations directly
     const rawDb = new DatabaseSync(dbPath);
     const migrations = rawDb.prepare('SELECT version, name FROM schema_migrations ORDER BY version ASC').all();
-    assert.equal(migrations.length, 2);
+    assert.equal(migrations.length, 3);
     assert.equal(migrations[0].version, '001');
     assert.equal(migrations[1].version, '002');
+    assert.equal(migrations[2].version, '003');
     const deviceRows = rawDb.prepare('SELECT device_id, device_model, status FROM devices').all();
     assert.equal(deviceRows.length, 1);
     assert.equal(deviceRows[0].device_id, dev.deviceId);
@@ -98,7 +99,7 @@ test('SQLite schema migrations, WAL mode, integrity probe, and restart persisten
     assert.equal(readyRes.status, 200);
     const readyBody = await readyRes.json();
     assert.equal(readyBody.database.driver, 'node:sqlite');
-    assert.equal(readyBody.database.migrationsApplied, 2);
+    assert.equal(readyBody.database.migrationsApplied, 3);
 
     // Persisted device token and server signing public key survive restart
     const authRes = await fetch(`http://127.0.0.1:${port2}/v1/devices/${dev.deviceId}/authorization`, {

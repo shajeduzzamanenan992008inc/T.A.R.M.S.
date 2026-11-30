@@ -7,7 +7,9 @@
   "scripts": {
     "start": "node src/server.js",
     "test": "node --test test/*.test.js",
-    "check": "node --check src/config.js && node --check src/logger.js && node --check src/db.js && node --check src/security.js && node --check src/store.js && node --check src/telegramGateway.js && node --check src/app.js && node --check src/server.js"
+    "check": "node --check src/config.js && node --check src/logger.js && node --check src/db.js && node --check src/security.js && node --check src/store.js && node --check src/automationEngine.js && node --check src/commandCenter.js && node --check src/telegramGateway.js && node --check src/advancedRoutes.js && node --check src/app.js && node --check src/backupCli.js && node --check src/server.js",
+    "backup": "node src/backupCli.js backup",
+    "restore-verify": "node src/backupCli.js verify"
   },
   "engines": {
     "node": ">=22.13.0"

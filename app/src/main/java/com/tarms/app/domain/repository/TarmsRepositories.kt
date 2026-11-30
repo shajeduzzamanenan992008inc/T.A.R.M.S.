@@ -100,6 +100,10 @@ interface SettingsRepository {
     suspend fun setTelemetryOptIn(enabled: Boolean)
     suspend fun setOnboardingCompleted(completed: Boolean)
     suspend fun setBackendEndpointUrl(url: String): AppResult<String>
+    suspend fun setRequireBiometricForSensitiveActions(enabled: Boolean) {}
+    suspend fun setAppInventoryConsentGranted(granted: Boolean) {}
+    suspend fun setPeriodicTelemetryReportEnabled(enabled: Boolean) {}
+    suspend fun setAlertThresholdPreferences(lowBatteryPct: Int, offlineGraceSeconds: Int) {}
 }
 
 interface DiagnosticsRepository {

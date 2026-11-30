@@ -24,8 +24,10 @@ import androidx.compose.material.icons.outlined.CloudSync
 import androidx.compose.material.icons.outlined.Info
 import androidx.compose.material.icons.outlined.LinkOff
 import androidx.compose.material.icons.outlined.Lock
+import androidx.compose.material.icons.outlined.NotificationsActive
 import androidx.compose.material.icons.outlined.Palette
 import androidx.compose.material.icons.outlined.RestartAlt
+import androidx.compose.material.icons.outlined.Security
 import androidx.compose.material.icons.outlined.Shield
 import androidx.compose.material.icons.outlined.Timer
 import androidx.compose.material3.FilterChip
@@ -54,6 +56,7 @@ import com.tarms.app.R
 import com.tarms.app.domain.model.TelegramConnectionStatus
 import com.tarms.app.domain.model.ThemePreference
 import com.tarms.app.presentation.animation.tarmsStaggeredEntrance
+import com.tarms.app.presentation.components.EmptyOrErrorStateCard
 import com.tarms.app.presentation.components.HeroBannerCard
 import com.tarms.app.presentation.components.KeyValueRow
 import com.tarms.app.presentation.components.StatusTone
@@ -79,6 +82,7 @@ fun SettingsScreen(
     onOpenTelegramSetup: () -> Unit,
     onTelegramDisconnected: () -> Unit,
     onConsentReset: () -> Unit,
+    onOpenSecurityCenter: () -> Unit = {},
     viewModel: SettingsViewModel = hiltViewModel(),
 ) {
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
@@ -96,6 +100,13 @@ fun SettingsScreen(
         onOpenConnection = onOpenConnection,
         onOpenAbout = onOpenAbout,
         onResetConsent = { viewModel.resetConsentAndOnboarding(onConsentReset) },
+        onRequireBiometricChanged = viewModel::setRequireBiometric,
+        onAppInventoryConsentChanged = viewModel::setAppInventoryConsent,
+        onPeriodicTelemetryChanged = viewModel::setPeriodicTelemetryReportEnabled,
+        onLowBatteryThresholdSelected = viewModel::setLowBatteryThreshold,
+        onOfflineGraceSelected = viewModel::setOfflineGraceSeconds,
+        onSyncAlertThresholds = viewModel::syncAlertPreferencesToBackend,
+        onOpenSecurityCenter = onOpenSecurityCenter,
     )
 }
 
@@ -114,6 +125,13 @@ fun SettingsContent(
     onOpenConnection: () -> Unit,
     onOpenAbout: () -> Unit,
     onResetConsent: () -> Unit,
+    onRequireBiometricChanged: (Boolean) -> Unit = {},
+    onAppInventoryConsentChanged: (Boolean) -> Unit = {},
+    onPeriodicTelemetryChanged: (Boolean) -> Unit = {},
+    onLowBatteryThresholdSelected: (Int) -> Unit = {},
+    onOfflineGraceSelected: (Int) -> Unit = {},
+    onSyncAlertThresholds: () -> Unit = {},
+    onOpenSecurityCenter: () -> Unit = {},
 ) {
     val settings = uiState.settings
     var showDisconnectDialog by rememberSaveable { mutableStateOf(false) }
@@ -178,7 +196,7 @@ fun SettingsContent(
         ) {
             HeroBannerCard(
                 title = "T.A.R.M.S. Configuration",
-                subtitle = "Customize interface appearance, Telegram bot connection, session auto-expiry limits, and privacy governance.",
+                subtitle = "Customize interface appearance, Telegram bot connection, automation schedules, biometric controls, and privacy governance.",
                 badgeLabel = "ENTERPRISE",
                 badgeTone = StatusTone.INFO,
                 modifier = Modifier.tarmsStaggeredEntrance(0),
@@ -195,10 +213,7 @@ fun SettingsContent(
             )
 
             TARMSCard(modifier = Modifier.tarmsStaggeredEntrance(2)) {
-                TARMSSectionHeader(
-                    title = "Appearance Theme",
-                    icon = Icons.Outlined.Palette,
-                )
+                TARMSSectionHeader(title = "Appearance Theme", icon = Icons.Outlined.Palette)
                 FlowRow(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -216,10 +231,7 @@ fun SettingsContent(
             }
 
             TARMSCard(modifier = Modifier.tarmsStaggeredEntrance(3)) {
-                TARMSSectionHeader(
-                    title = "Support Session Auto-Expiry",
-                    icon = Icons.Outlined.Timer,
-                )
+                TARMSSectionHeader(title = "Support Session Auto-Expiry", icon = Icons.Outlined.Timer)
                 Text(
                     text = "Paired support sessions automatically terminate once this window elapses.",
                     style = MaterialTheme.typography.bodySmall,
@@ -242,34 +254,89 @@ fun SettingsContent(
             }
 
             TARMSCard(modifier = Modifier.tarmsStaggeredEntrance(4)) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                ) {
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(
-                            text = "Diagnostic Snapshots Opt-In",
-                            style = MaterialTheme.typography.titleSmall,
-                        )
-                        Text(
-                            text = "Enable optional local health snapshot collection for paired diagnostics.",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                SettingsToggleRow(
+                    title = "Diagnostic Snapshots Opt-In",
+                    subtitle = "Enable optional local health snapshot collection for paired diagnostics.",
+                    checked = uiState.consent.allowDiagnosticsSharing,
+                    onCheckedChange = onTelemetryOptInChanged,
+                    testTag = "settings_telemetry_switch",
+                )
+                SettingsToggleRow(
+                    title = "Require Biometric for Sensitive Actions",
+                    subtitle = "Enforce BiometricPrompt before approving queued commands or critical actions.",
+                    checked = settings.requireBiometricForSensitiveActions,
+                    onCheckedChange = onRequireBiometricChanged,
+                    testTag = "settings_biometric_switch",
+                )
+                SettingsToggleRow(
+                    title = "Consented App Inventory",
+                    subtitle = "Allow owner-initiated launcher inventory scans (ACTION_MAIN + CATEGORY_LAUNCHER).",
+                    checked = settings.appInventoryConsentGranted,
+                    onCheckedChange = onAppInventoryConsentChanged,
+                    testTag = "settings_app_inventory_switch",
+                )
+                SettingsToggleRow(
+                    title = "WorkManager Telemetry Reports",
+                    subtitle = "Non-exact OS-scheduled telemetry uploads every 15 minutes when battery & network permit.",
+                    checked = settings.periodicTelemetryReportEnabled,
+                    onCheckedChange = onPeriodicTelemetryChanged,
+                    testTag = "settings_workmanager_switch",
+                )
+            }
+
+            TARMSCard(modifier = Modifier.tarmsStaggeredEntrance(4)) {
+                TARMSSectionHeader(
+                    title = "Automation Alert Thresholds",
+                    icon = Icons.Outlined.NotificationsActive,
+                )
+                Text(text = "Low Battery Alert (%)", style = MaterialTheme.typography.labelMedium)
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    listOf(15, 20, 30).forEach { pct ->
+                        FilterChip(
+                            selected = settings.lowBatteryThresholdPct == pct,
+                            onClick = { onLowBatteryThresholdSelected(pct) },
+                            label = { Text("$pct%") },
+                            modifier = Modifier.testTag("settings_battery_threshold_$pct"),
                         )
                     }
-                    Switch(
-                        checked = uiState.consent.allowDiagnosticsSharing,
-                        onCheckedChange = onTelemetryOptInChanged,
-                        modifier = Modifier.testTag("settings_telemetry_switch"),
-                    )
                 }
+                Text(text = "Offline Grace Period", style = MaterialTheme.typography.labelMedium)
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    listOf(60, 180, 300).forEach { sec ->
+                        FilterChip(
+                            selected = settings.offlineGraceSeconds == sec,
+                            onClick = { onOfflineGraceSelected(sec) },
+                            label = { Text("${sec}s") },
+                            modifier = Modifier.testTag("settings_offline_grace_$sec"),
+                        )
+                    }
+                }
+                TARMSButton(
+                    label = if (uiState.isSyncingAlerts) "Syncing…" else "Sync Alert Preferences",
+                    onClick = onSyncAlertThresholds,
+                    style = TarmsButtonStyle.SECONDARY,
+                    enabled = !uiState.isSyncingAlerts,
+                    modifier = Modifier.fillMaxWidth(),
+                    testTag = "settings_sync_alerts_button",
+                )
+            }
+
+            uiState.feedbackMessage?.let { msg ->
+                EmptyOrErrorStateCard(
+                    title = "Configuration Status",
+                    description = msg,
+                    isError = false,
+                )
             }
 
             TARMSCard(modifier = Modifier.tarmsStaggeredEntrance(5)) {
-                TARMSSectionHeader(
-                    title = "Governance & Identity",
-                    icon = Icons.Outlined.Shield,
+                TARMSSectionHeader(title = "Governance & Identity", icon = Icons.Outlined.Shield)
+                SettingsNavRow(
+                    icon = Icons.Outlined.Security,
+                    title = "Security & 2FA Center",
+                    subtitle = "Owner TOTP 2FA, BiometricPrompt test, time-limited grants, maintenance",
+                    testTag = "settings_security_center_row",
+                    onClick = onOpenSecurityCenter,
                 )
                 SettingsNavRow(
                     icon = Icons.Outlined.Lock,
@@ -298,10 +365,7 @@ fun SettingsContent(
                 accentColor = MaterialTheme.colorScheme.error,
                 modifier = Modifier.tarmsStaggeredEntrance(6),
             ) {
-                TARMSSectionHeader(
-                    title = "Consent Reset",
-                    icon = Icons.Outlined.RestartAlt,
-                )
+                TARMSSectionHeader(title = "Consent Reset", icon = Icons.Outlined.RestartAlt)
                 Text(
                     text = "Revoke all owner consents, terminate any active pairing, and re-run the transparent onboarding flow.",
                     style = MaterialTheme.typography.bodySmall,
@@ -318,6 +382,35 @@ fun SettingsContent(
 
             Spacer(modifier = Modifier.height(12.dp))
         }
+    }
+}
+
+@Composable
+private fun SettingsToggleRow(
+    title: String,
+    subtitle: String,
+    checked: Boolean,
+    onCheckedChange: (Boolean) -> Unit,
+    testTag: String,
+) {
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.SpaceBetween,
+    ) {
+        Column(modifier = Modifier.weight(1f).padding(end = 12.dp)) {
+            Text(text = title, style = MaterialTheme.typography.titleSmall)
+            Text(
+                text = subtitle,
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+        Switch(
+            checked = checked,
+            onCheckedChange = onCheckedChange,
+            modifier = Modifier.testTag(testTag),
+        )
     }
 }
 

@@ -16,4 +16,9 @@ data class AppSettings(
     val telemetryOptIn: Boolean = false,
     val onboardingCompleted: Boolean = false,
     val backendEndpointUrl: String = "",
+    val requireBiometricForSensitiveActions: Boolean = false,
+    val appInventoryConsentGranted: Boolean = false,
+    val periodicTelemetryReportEnabled: Boolean = false,
+    val lowBatteryThresholdPct: Int = 20,
+    val offlineGraceSeconds: Int = 180,
 )

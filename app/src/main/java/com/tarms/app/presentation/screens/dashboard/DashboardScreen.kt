@@ -20,17 +20,22 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.Apps
 import androidx.compose.material.icons.outlined.CloudSync
 import androidx.compose.material.icons.outlined.DeleteForever
 import androidx.compose.material.icons.outlined.Devices
+import androidx.compose.material.icons.outlined.DevicesOther
 import androidx.compose.material.icons.outlined.History
 import androidx.compose.material.icons.outlined.Lock
 import androidx.compose.material.icons.outlined.MonitorHeart
+import androidx.compose.material.icons.outlined.NetworkCheck
 import androidx.compose.material.icons.outlined.PowerSettingsNew
 import androidx.compose.material.icons.outlined.QrCode2
 import androidx.compose.material.icons.outlined.Refresh
+import androidx.compose.material.icons.outlined.Security
 import androidx.compose.material.icons.outlined.Shield
 import androidx.compose.material.icons.outlined.SupportAgent
+import androidx.compose.material.icons.outlined.Terminal
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
@@ -86,6 +91,11 @@ fun DashboardScreen(
     onOpenConnection: () -> Unit,
     onOpenAuditLogs: () -> Unit,
     onOpenTelegramSetup: () -> Unit,
+    onOpenFleetDashboard: () -> Unit = {},
+    onOpenCommandCenter: () -> Unit = {},
+    onOpenSecurityCenter: () -> Unit = {},
+    onOpenNetworkDiagnostics: () -> Unit = {},
+    onOpenAppInventory: () -> Unit = {},
     onRequestShutdown: () -> Unit = {},
     viewModel: DashboardViewModel = hiltViewModel(),
 ) {
@@ -101,6 +111,11 @@ fun DashboardScreen(
         onOpenConnection = onOpenConnection,
         onOpenAuditLogs = onOpenAuditLogs,
         onOpenTelegramSetup = onOpenTelegramSetup,
+        onOpenFleetDashboard = onOpenFleetDashboard,
+        onOpenCommandCenter = onOpenCommandCenter,
+        onOpenSecurityCenter = onOpenSecurityCenter,
+        onOpenNetworkDiagnostics = onOpenNetworkDiagnostics,
+        onOpenAppInventory = onOpenAppInventory,
         onRequestShutdown = onRequestShutdown,
     )
 }
@@ -117,6 +132,11 @@ fun DashboardContent(
     onOpenConnection: () -> Unit,
     onOpenAuditLogs: () -> Unit,
     onOpenTelegramSetup: () -> Unit,
+    onOpenFleetDashboard: () -> Unit = {},
+    onOpenCommandCenter: () -> Unit = {},
+    onOpenSecurityCenter: () -> Unit = {},
+    onOpenNetworkDiagnostics: () -> Unit = {},
+    onOpenAppInventory: () -> Unit = {},
     onRequestShutdown: () -> Unit = {},
 ) {
     val (heroBadge, heroTone) = when {
@@ -442,7 +462,7 @@ fun DashboardContent(
                 DashboardTile(
                     icon = Icons.Outlined.Devices,
                     title = "Device Specs",
-                    subtitle = "Hardware & OS",
+                    subtitle = "Hardware & Trends",
                     highlighted = false,
                     testTag = "tile_device_info",
                     onClick = onOpenDeviceInfo,
@@ -457,6 +477,76 @@ fun DashboardContent(
                     onClick = onOpenAuditLogs,
                     modifier = Modifier.weight(1f),
                 )
+            }
+
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .tarmsStaggeredEntrance(6),
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                DashboardTile(
+                    icon = Icons.Outlined.DevicesOther,
+                    title = "Fleet & Policy",
+                    subtitle = "Groups & Tags",
+                    highlighted = false,
+                    testTag = "tile_fleet_dashboard",
+                    onClick = onOpenFleetDashboard,
+                    modifier = Modifier.weight(1f),
+                )
+                DashboardTile(
+                    icon = Icons.Outlined.Terminal,
+                    title = "Command Queue",
+                    subtitle = "Allowlist & Alerts",
+                    highlighted = false,
+                    testTag = "tile_command_center",
+                    onClick = onOpenCommandCenter,
+                    modifier = Modifier.weight(1f),
+                )
+            }
+
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .tarmsStaggeredEntrance(7),
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                DashboardTile(
+                    icon = Icons.Outlined.Security,
+                    title = "Security & 2FA",
+                    subtitle = "TOTP · Biometric · Grants",
+                    highlighted = false,
+                    testTag = "tile_security_center",
+                    onClick = onOpenSecurityCenter,
+                    modifier = Modifier.weight(1f),
+                )
+                DashboardTile(
+                    icon = Icons.Outlined.NetworkCheck,
+                    title = "Net & Apps",
+                    subtitle = "DNS/HTTP Probe",
+                    highlighted = false,
+                    testTag = "tile_network_diagnostics",
+                    onClick = onOpenNetworkDiagnostics,
+                    modifier = Modifier.weight(1f),
+                )
+            }
+
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .tarmsStaggeredEntrance(7),
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                DashboardTile(
+                    icon = Icons.Outlined.Apps,
+                    title = "App Inventory",
+                    subtitle = "Consented Launcher Scan",
+                    highlighted = false,
+                    testTag = "tile_app_inventory",
+                    onClick = onOpenAppInventory,
+                    modifier = Modifier.weight(1f),
+                )
+                Spacer(modifier = Modifier.weight(1f))
             }
 
             if (state.recentLogs.isEmpty()) {

@@ -10,6 +10,7 @@ import android.os.BatteryManager
 import android.os.Build
 import android.os.Environment
 import android.os.StatFs
+import android.os.SystemClock
 import com.tarms.app.core.common.TimeProvider
 import com.tarms.app.domain.model.DeviceSnapshot
 import com.tarms.app.domain.model.NetworkTransport
@@ -48,6 +49,15 @@ class AndroidDeviceDiagnosticsProvider @Inject constructor(
         val status = batteryIntent?.getIntExtra(BatteryManager.EXTRA_STATUS, -1) ?: -1
         val isCharging = status == BatteryManager.BATTERY_STATUS_CHARGING ||
             status == BatteryManager.BATTERY_STATUS_FULL
+        val healthCode = batteryIntent?.getIntExtra(
+            BatteryManager.EXTRA_HEALTH,
+            BatteryManager.BATTERY_HEALTH_UNKNOWN,
+        ) ?: BatteryManager.BATTERY_HEALTH_UNKNOWN
+        val batteryHealth = mapBatteryHealth(healthCode)
+        val tempTenths = batteryIntent?.getIntExtra(BatteryManager.EXTRA_TEMPERATURE, 0) ?: 0
+        val batteryTempCelsius = tempTenths / 10.0
+
+        val (validated, metered) = currentNetworkFlags()
 
         return DeviceSnapshot(
             manufacturer = Build.MANUFACTURER.orEmpty().ifBlank { "Unknown" },
@@ -65,6 +75,11 @@ class AndroidDeviceDiagnosticsProvider @Inject constructor(
             isCharging = isCharging,
             networkTransport = currentNetworkTransport(),
             capturedAtEpochMs = timeProvider.nowEpochMs(),
+            batteryHealth = batteryHealth,
+            batteryTemperatureCelsius = batteryTempCelsius,
+            uptimeMs = SystemClock.elapsedRealtime().coerceAtLeast(0L),
+            isNetworkValidated = validated,
+            isNetworkMetered = metered,
         )
     }
 
@@ -83,6 +98,26 @@ class AndroidDeviceDiagnosticsProvider @Inject constructor(
             caps.hasTransport(NetworkCapabilities.TRANSPORT_VPN) -> NetworkTransport.VPN
             else -> NetworkTransport.OTHER
         }
+    }
+
+    private fun currentNetworkFlags(): Pair<Boolean, Boolean> {
+        val cm = context.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
+            ?: return Pair(false, false)
+        val network = cm.activeNetwork ?: return Pair(false, false)
+        val caps = cm.getNetworkCapabilities(network) ?: return Pair(false, false)
+        val validated = caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED)
+        val metered = !caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_METERED)
+        return Pair(validated, metered)
+    }
+
+    private fun mapBatteryHealth(code: Int): String = when (code) {
+        BatteryManager.BATTERY_HEALTH_GOOD -> "Good"
+        BatteryManager.BATTERY_HEALTH_OVERHEAT -> "Overheat"
+        BatteryManager.BATTERY_HEALTH_DEAD -> "Dead"
+        BatteryManager.BATTERY_HEALTH_OVER_VOLTAGE -> "Over-Voltage"
+        BatteryManager.BATTERY_HEALTH_COLD -> "Cold"
+        BatteryManager.BATTERY_HEALTH_UNSPECIFIED_FAILURE -> "Failure"
+        else -> "Unknown"
     }
 
     private companion object {

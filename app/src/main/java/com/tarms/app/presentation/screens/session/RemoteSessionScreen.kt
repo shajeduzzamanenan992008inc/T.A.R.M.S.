@@ -131,6 +131,13 @@ fun RemoteSessionScreen(
             }
         },
         onCancelUninstall = viewModel::cancelPendingUninstall,
+        onSetApprovalSheetVisible = viewModel::setApprovalSheetVisible,
+        onLoadIceConfig = viewModel::loadIceConfig,
+        onStartWebRtcSignaling = viewModel::startWebRtcSignaling,
+        onPollWebRtcSignaling = viewModel::pollWebRtcSignaling,
+        onGenerateSignedReport = viewModel::generateSignedReport,
+        onVerifyLatestReport = viewModel::verifyLatestReport,
+        onRefreshAdvancedArtifacts = viewModel::refreshAdvancedArtifacts,
     )
 }
 
@@ -154,6 +161,13 @@ fun RemoteSessionContent(
     onDenyDiagnostic: (String) -> Unit,
     onConfirmUninstall: (String) -> Unit = {},
     onCancelUninstall: (String) -> Unit = {},
+    onSetApprovalSheetVisible: (Boolean) -> Unit = {},
+    onLoadIceConfig: () -> Unit = {},
+    onStartWebRtcSignaling: () -> Unit = {},
+    onPollWebRtcSignaling: () -> Unit = {},
+    onGenerateSignedReport: () -> Unit = {},
+    onVerifyLatestReport: (String) -> Unit = {},
+    onRefreshAdvancedArtifacts: () -> Unit = {},
 ) {
     val isAuthorized = state.authorizationDecision is AuthorizationDecision.Authorized
     val extended = LocalTarmsColors.current
@@ -163,6 +177,16 @@ fun RemoteSessionContent(
         state.sessionState.isActive && !state.sessionState.isAuthorizedByServer -> "UNVERIFIED" to StatusTone.ERROR
         isAuthorized -> "AUTHORIZED" to StatusTone.INFO
         else -> "LOCKED (FAIL-CLOSED)" to StatusTone.WARNING
+    }
+
+    if (state.showApprovalSheet && isAuthorized && !state.sessionState.isActive) {
+        SupportApprovalModalSheet(
+            pairing = state.pairingState as? PairingState.Paired,
+            selectedScopes = state.selectedScopes,
+            remainingSeconds = state.effectiveRemainingSeconds,
+            onDismiss = { onSetApprovalSheetVisible(false) },
+            onApproveStart = onStartSession,
+        )
     }
 
     Scaffold(
@@ -272,11 +296,7 @@ fun RemoteSessionContent(
                         )
                         if (paired != null) {
                             KeyValueRow(key = "Operator", value = paired.operatorLabel)
-                            KeyValueRow(
-                                key = "Session ID",
-                                value = paired.sessionId.take(12) + "…",
-                                monospaceValue = true,
-                            )
+                            KeyValueRow(key = "Session ID", value = paired.sessionId.take(12) + "…", monospaceValue = true)
                             KeyValueRow(
                                 key = "Session Expires",
                                 value = formatTimestamp(state.sessionState.expiresAtEpochMs ?: paired.expiresAtEpochMs),
@@ -353,11 +373,8 @@ fun RemoteSessionContent(
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
                             KeyValueRow(key = "Request ID", value = pending.requestId, monospaceValue = true)
-                            KeyValueRow(key = "Device ID", value = pending.deviceId.take(16) + "…", monospaceValue = true)
-                            KeyValueRow(key = "Session ID", value = pending.sessionId.take(12) + "…", monospaceValue = true)
                             KeyValueRow(key = "Target Package", value = pending.targetPackageName, monospaceValue = true)
                             KeyValueRow(key = "Operator", value = pending.requestedByOperator)
-                            KeyValueRow(key = "Expires", value = formatTimestamp(pending.expiresAtEpochMs))
                             TARMSActionRow(
                                 first = { btnModifier ->
                                     TARMSButton(
@@ -401,7 +418,6 @@ fun RemoteSessionContent(
                             KeyValueRow(key = "Operator", value = pending.requestedByOperator)
                             KeyValueRow(key = "Scope", value = pending.requestedScope.label)
                             KeyValueRow(key = "Reason", value = pending.reason)
-                            KeyValueRow(key = "Expires", value = formatTimestamp(pending.expiresAtEpochMs))
                             TARMSActionRow(
                                 first = { btnModifier ->
                                     TARMSButton(
@@ -431,6 +447,18 @@ fun RemoteSessionContent(
                         TARMSSectionHeader(
                             title = "Permitted Session Scopes",
                             icon = Icons.Outlined.Shield,
+                            trailing = if (!state.sessionState.isActive) {
+                                {
+                                    TARMSButton(
+                                        label = "Review Sheet",
+                                        onClick = { onSetApprovalSheetVisible(true) },
+                                        style = TarmsButtonStyle.SUBTLE,
+                                        testTag = "session_open_approval_sheet_button",
+                                    )
+                                }
+                            } else {
+                                null
+                            },
                         )
                         ManagedScope.entries.forEach { scope ->
                             val grantedByBackend = paired?.grantedScopes?.contains(scope) == true
@@ -456,16 +484,9 @@ fun RemoteSessionContent(
                                     },
                                 )
                                 Column(modifier = Modifier.weight(1f)) {
+                                    Text(text = scope.label, style = MaterialTheme.typography.titleSmall)
                                     Text(
-                                        text = scope.label,
-                                        style = MaterialTheme.typography.titleSmall,
-                                    )
-                                    Text(
-                                        text = if (grantedByBackend) {
-                                            scope.description
-                                        } else {
-                                            "Not granted for the current pairing."
-                                        },
+                                        text = if (grantedByBackend) scope.description else "Not granted for the current pairing.",
                                         style = MaterialTheme.typography.bodySmall,
                                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                                     )
@@ -543,10 +564,7 @@ fun RemoteSessionContent(
                             contentDescription = null,
                             tint = if (state.screenShareState.isSharing) extended.success else MaterialTheme.colorScheme.primary,
                         )
-                        Text(
-                            text = "Guided Screen Share",
-                            style = MaterialTheme.typography.titleMedium,
-                        )
+                        Text(text = "Guided Screen Share", style = MaterialTheme.typography.titleMedium)
                     }
                     TARMSStatusIndicator(
                         label = if (state.screenShareState.isSharing) "SHARING" else "OFF",
@@ -560,14 +578,10 @@ fun RemoteSessionContent(
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
                 state.screenShareState.lastError?.let { err ->
-                    Text(
-                        text = err,
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.error,
-                    )
+                    Text(text = err, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
                 }
                 Text(
-                    text = "Uses Android MediaProjection with the system consent dialog, a persistent foreground notification, and instant stop. Local capture lifecycle and backend state sync are active; live remote video relay requires an external WebRTC media relay.",
+                    text = "Uses Android MediaProjection with the system consent dialog, a persistent foreground notification, and instant stop.",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
@@ -596,6 +610,25 @@ fun RemoteSessionContent(
                     )
                 }
             }
+
+            WebRtcSignalingStatusCard(
+                webrtcState = state.webrtcState,
+                canSignal = state.sessionState.isActive && state.screenShareState.isSharing,
+                isBusy = state.isBusy,
+                onLoadIceConfig = onLoadIceConfig,
+                onStartSignaling = onStartWebRtcSignaling,
+                onPollSignaling = onPollWebRtcSignaling,
+            )
+
+            SignedReportsAndTimelineCard(
+                reports = state.reports,
+                lastReportVerified = state.lastReportVerified,
+                timeline = state.timeline,
+                isBusy = state.isBusy,
+                onGenerateReport = onGenerateSignedReport,
+                onVerifyReport = onVerifyLatestReport,
+                onRefreshArtifacts = onRefreshAdvancedArtifacts,
+            )
 
             TARMSExpandableCard(
                 title = "Session Security Guarantees",

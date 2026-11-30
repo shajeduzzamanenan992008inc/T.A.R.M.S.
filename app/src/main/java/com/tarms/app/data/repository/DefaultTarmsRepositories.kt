@@ -206,6 +206,40 @@ class DefaultSettingsRepository @Inject constructor(
             }
         }
     }
+
+    override suspend fun setRequireBiometricForSensitiveActions(enabled: Boolean) {
+        prefs.setRequireBiometricForSensitiveActions(enabled)
+        auditLogRepository.append(
+            category = AuditCategory.SYSTEM,
+            severity = AuditSeverity.INFO,
+            title = if (enabled) "Biometric Gate Enabled" else "Biometric Gate Disabled",
+            detail = "Owner biometric confirmation requirement for sensitive actions set to $enabled.",
+        )
+    }
+
+    override suspend fun setAppInventoryConsentGranted(granted: Boolean) {
+        prefs.setAppInventoryConsentGranted(granted)
+        auditLogRepository.append(
+            category = AuditCategory.CONSENT,
+            severity = AuditSeverity.INFO,
+            title = if (granted) "App Inventory Consent Granted" else "App Inventory Consent Revoked",
+            detail = "Consented launcher application inventory sharing set to $granted.",
+        )
+    }
+
+    override suspend fun setPeriodicTelemetryReportEnabled(enabled: Boolean) {
+        prefs.setPeriodicTelemetryReportEnabled(enabled)
+        auditLogRepository.append(
+            category = AuditCategory.SYSTEM,
+            severity = AuditSeverity.INFO,
+            title = if (enabled) "Periodic Telemetry Work Enabled" else "Periodic Telemetry Work Disabled",
+            detail = "Background WorkManager periodic reporting set to $enabled.",
+        )
+    }
+
+    override suspend fun setAlertThresholdPreferences(lowBatteryPct: Int, offlineGraceSeconds: Int) {
+        prefs.setAlertThresholdPreferences(lowBatteryPct, offlineGraceSeconds)
+    }
 }
 
 @Singleton

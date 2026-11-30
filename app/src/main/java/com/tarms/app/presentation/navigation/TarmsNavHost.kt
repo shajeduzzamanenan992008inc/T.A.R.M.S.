@@ -64,13 +64,18 @@ import com.tarms.app.presentation.components.TarmsAnimatedFooter
 import com.tarms.app.presentation.components.TarmsFooterHeight
 import com.tarms.app.presentation.components.TarmsNavDestination
 import com.tarms.app.presentation.screens.about.AboutScreen
+import com.tarms.app.presentation.screens.appinventory.AppInventoryScreen
+import com.tarms.app.presentation.screens.commands.CommandCenterScreen
 import com.tarms.app.presentation.screens.connection.ConnectionStatusScreen
 import com.tarms.app.presentation.screens.dashboard.DashboardScreen
 import com.tarms.app.presentation.screens.deviceinfo.DeviceInfoScreen
+import com.tarms.app.presentation.screens.fleet.FleetDashboardScreen
 import com.tarms.app.presentation.screens.logs.AuditLogsScreen
+import com.tarms.app.presentation.screens.networkdiag.NetworkDiagnosticsScreen
 import com.tarms.app.presentation.screens.onboarding.OnboardingScreen
 import com.tarms.app.presentation.screens.pairing.PairingScreen
 import com.tarms.app.presentation.screens.permissions.PermissionsPrivacyScreen
+import com.tarms.app.presentation.screens.security.SecurityCenterScreen
 import com.tarms.app.presentation.screens.session.RemoteSessionScreen
 import com.tarms.app.presentation.screens.settings.SettingsScreen
 import com.tarms.app.presentation.screens.splash.SplashScreen
@@ -300,6 +305,11 @@ fun TarmsNavHost(
                                         onOpenConnection = { navController.navigate(TarmsRoute.ConnectionStatus) },
                                         onOpenAuditLogs = { navController.navigate(TarmsRoute.AuditLogs) },
                                         onOpenTelegramSetup = { navController.navigate(TarmsRoute.TelegramSetup) },
+                                        onOpenFleetDashboard = { navController.navigate(TarmsRoute.FleetDashboard) },
+                                        onOpenCommandCenter = { navController.navigate(TarmsRoute.CommandCenter) },
+                                        onOpenSecurityCenter = { navController.navigate(TarmsRoute.SecurityCenter) },
+                                        onOpenNetworkDiagnostics = { navController.navigate(TarmsRoute.NetworkDiagnostics) },
+                                        onOpenAppInventory = { navController.navigate(TarmsRoute.AppInventory) },
                                         onRequestShutdown = { triggerShutdown() },
                                     )
                                 }
@@ -315,6 +325,8 @@ fun TarmsNavHost(
                                 composable<TarmsRoute.DeviceInfo> {
                                     DeviceInfoScreen(
                                         onNavigateBack = { navController.popBackStack() },
+                                        onOpenAppInventory = { navController.navigate(TarmsRoute.AppInventory) },
+                                        onOpenNetworkDiagnostics = { navController.navigate(TarmsRoute.NetworkDiagnostics) },
                                     )
                                 }
 
@@ -359,18 +371,49 @@ fun TarmsNavHost(
                                                 launchSingleTop = true
                                             }
                                         },
-                                        onConsentReset = {
-                                            navController.navigate(TarmsRoute.Onboarding) {
-                                                popUpTo(navController.graph.findStartDestination().id) {
-                                                    inclusive = true
+                                            onConsentReset = {
+                                                navController.navigate(TarmsRoute.Onboarding) {
+                                                    popUpTo(navController.graph.findStartDestination().id) {
+                                                        inclusive = true
+                                                    }
                                                 }
-                                            }
-                                        },
-                                    )
+                                            },
+                                            onOpenSecurityCenter = { navController.navigate(TarmsRoute.SecurityCenter) },
+                                        )
                                 }
 
                                 composable<TarmsRoute.About> {
                                     AboutScreen(
+                                        onNavigateBack = { navController.popBackStack() },
+                                    )
+                                }
+
+                                composable<TarmsRoute.FleetDashboard> {
+                                    FleetDashboardScreen(
+                                        onNavigateBack = { navController.popBackStack() },
+                                    )
+                                }
+
+                                composable<TarmsRoute.AppInventory> {
+                                    AppInventoryScreen(
+                                        onNavigateBack = { navController.popBackStack() },
+                                    )
+                                }
+
+                                composable<TarmsRoute.NetworkDiagnostics> {
+                                    NetworkDiagnosticsScreen(
+                                        onNavigateBack = { navController.popBackStack() },
+                                    )
+                                }
+
+                                composable<TarmsRoute.CommandCenter> {
+                                    CommandCenterScreen(
+                                        onNavigateBack = { navController.popBackStack() },
+                                    )
+                                }
+
+                                composable<TarmsRoute.SecurityCenter> {
+                                    SecurityCenterScreen(
                                         onNavigateBack = { navController.popBackStack() },
                                     )
                                 }

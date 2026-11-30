@@ -3,8 +3,13 @@ package com.tarms.app.di
 import com.tarms.app.core.common.SystemTimeProvider
 import com.tarms.app.core.common.TimeProvider
 import com.tarms.app.core.config.AppConfig
+import com.tarms.app.core.diagnostics.AndroidAppInventoryProvider
 import com.tarms.app.core.diagnostics.AndroidDeviceDiagnosticsProvider
+import com.tarms.app.core.diagnostics.AndroidNetworkDiagnosticsProvider
+import com.tarms.app.core.diagnostics.AppInventoryProvider
 import com.tarms.app.core.diagnostics.DeviceDiagnosticsProvider
+import com.tarms.app.core.diagnostics.NetworkDiagnosticsProvider
+import com.tarms.app.data.repository.DefaultAdvancedManagementRepository
 import com.tarms.app.data.repository.DefaultAuditLogRepository
 import com.tarms.app.data.repository.DefaultConnectionRepository
 import com.tarms.app.data.repository.DefaultConsentRepository
@@ -12,6 +17,7 @@ import com.tarms.app.data.repository.DefaultDiagnosticsRepository
 import com.tarms.app.data.repository.DefaultPairingRepository
 import com.tarms.app.data.repository.DefaultSettingsRepository
 import com.tarms.app.data.repository.DefaultTelegramConnectionRepository
+import com.tarms.app.domain.repository.AdvancedManagementRepository
 import com.tarms.app.domain.repository.AuditLogRepository
 import com.tarms.app.domain.repository.ConnectionRepository
 import com.tarms.app.domain.repository.ConsentRepository
@@ -228,4 +234,22 @@ abstract class BindingsModule {
     abstract fun bindScreenShareController(
         impl: AndroidScreenShareController,
     ): ScreenShareController
+
+    @Binds
+    @Singleton
+    abstract fun bindAppInventoryProvider(
+        impl: AndroidAppInventoryProvider,
+    ): AppInventoryProvider
+
+    @Binds
+    @Singleton
+    abstract fun bindNetworkDiagnosticsProvider(
+        impl: AndroidNetworkDiagnosticsProvider,
+    ): NetworkDiagnosticsProvider
+
+    @Binds
+    @Singleton
+    abstract fun bindAdvancedManagementRepository(
+        impl: DefaultAdvancedManagementRepository,
+    ): AdvancedManagementRepository
 }

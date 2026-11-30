@@ -38,4 +38,19 @@ sealed interface TarmsRoute {
 
     @Serializable
     data object About : TarmsRoute
+
+    @Serializable
+    data object FleetDashboard : TarmsRoute
+
+    @Serializable
+    data object AppInventory : TarmsRoute
+
+    @Serializable
+    data object NetworkDiagnostics : TarmsRoute
+
+    @Serializable
+    data object CommandCenter : TarmsRoute
+
+    @Serializable
+    data object SecurityCenter : TarmsRoute
 }
