@@ -105,13 +105,6 @@ jobs:
             exit 1
           fi
 
-      - name: Materialize debug keystore from base64 if absent
-        run: |
-          if [ ! -f debug.keystore ] && [ -f debug.keystore.base64 ]; then
-            base64 -d debug.keystore.base64 > debug.keystore
-            echo "Materialized debug.keystore from debug.keystore.base64"
-          fi
-
       - name: Run unit and Robolectric tests
         run: ./gradlew :app:testDebugUnitTest --no-daemon --stacktrace -Dorg.gradle.java.home="$JAVA_HOME"
 

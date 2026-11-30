@@ -21,15 +21,6 @@ android {
         buildConfigField("String", "DEFAULT_BACKEND_URL", "\"\"")
     }
 
-    signingConfigs {
-        create("debugConfig") {
-            storeFile = file("${rootDir}/debug.keystore")
-            storePassword = "android"
-            keyAlias = "androiddebugkey"
-            keyPassword = "android"
-        }
-    }
-
     buildTypes {
         release {
             isMinifyEnabled = true
@@ -40,7 +31,6 @@ android {
             )
         }
         debug {
-            signingConfig = signingConfigs.getByName("debugConfig")
             isMinifyEnabled = false
         }
     }
