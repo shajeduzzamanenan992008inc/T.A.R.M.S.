@@ -28,7 +28,7 @@ class AuthSessionEventBusTest {
         clock.now = 2_000L
         assertFalse(bus.invalidate("Backend rejected token.", "advanced_api"))
         val still = bus.state.value as AuthSessionEventBus.State.Invalidated
-        assertEquals(first, still, "duplicate invalidation must not replace the first proven reason")
+        assertEquals("duplicate invalidation must not replace the first proven reason", first, still)
     }
 
     @Test
