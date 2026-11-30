@@ -21,7 +21,8 @@ const store = new SqliteStore(config.dbFile, { legacyJsonPath: config.dataFile }
 try {
   const outPath = targetArg || path.resolve(config.backupDir, `tarms-backup-${Date.now()}.sqlite`);
   const rec = store.createVerifiedBackup(outPath);
-  console.log(JSON.stringify(rec, null, 2));
+  const { backupPath: _backupPath, ...safeRec } = rec;
+  console.log(JSON.stringify(safeRec, null, 2));
   process.exit(rec.ok ? 0 : 1);
 } finally {
   store.close();
