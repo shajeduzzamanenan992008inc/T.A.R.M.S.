@@ -15,6 +15,7 @@ import com.tarms.app.domain.model.NetworkTransport
 import com.tarms.app.domain.model.PairingCode
 import com.tarms.app.domain.model.PairingState
 import com.tarms.app.domain.model.RemoteSessionState
+import com.tarms.app.domain.model.TelegramConnectionMode
 import com.tarms.app.domain.model.TelegramConnectionStatus
 import com.tarms.app.domain.model.ThemePreference
 import com.tarms.app.domain.repository.AuditLogRepository
@@ -26,8 +27,11 @@ import com.tarms.app.domain.repository.TelegramConnectionRepository
 import com.tarms.app.domain.usecase.GeneratePairingCodeUseCase
 import com.tarms.app.domain.usecase.RevokeSessionUseCase
 import com.tarms.app.domain.usecase.VerifyPairingSessionUseCase
+import com.tarms.app.presentation.animation.TARMSAnimationEngine
 import com.tarms.app.presentation.screens.connection.ConnectionViewModel
 import com.tarms.app.presentation.screens.pairing.PairingViewModel
+import com.tarms.app.presentation.screens.splash.SplashDestination
+import com.tarms.app.presentation.screens.splash.SplashViewModel
 import com.tarms.app.security.consent.ConsentPolicy
 import com.tarms.app.security.identity.DeviceIdentity
 import com.tarms.app.security.identity.DeviceIdentityManager
@@ -38,11 +42,13 @@ import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.ViewModelStore
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.StandardTestDispatcher
+import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.resetMain
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
@@ -282,6 +288,88 @@ class ViewModelCoverageTest {
         } finally {
             job.cancel()
             store.clear()
+            runCurrent()
+        }
+    }
+
+    @Test
+    fun `SplashViewModel separates initialization from 5s cinematic specs and routes promptly at SPLASH_HOLD_MS`() = runTest(testDispatcher) {
+        val fastRepo = object : TelegramConnectionRepository {
+            override val connectionState: Flow<TelegramConnectionStatus> =
+                MutableStateFlow(TelegramConnectionStatus.Disconnected())
+            override suspend fun initializeFromStorage(): TelegramConnectionStatus {
+                delay(10L)
+                return TelegramConnectionStatus.Connected(
+                    botId = 100L,
+                    botUsername = "tarms_bot",
+                    botDisplayName = "TARMS Bot",
+                    chatIdMasked = "••99",
+                    chatTitle = "Owner",
+                    chatType = "private",
+                    mode = TelegramConnectionMode.DIRECT_HTTPS,
+                    verifiedAtEpochMs = 1_000L,
+                )
+            }
+            override suspend fun connect(rawBotToken: String, rawChatId: String) = AppResult.Failure("NA", "NA")
+            override suspend fun verifyActiveConnection() = AppResult.Failure("NA", "NA")
+            override suspend fun disconnect(reason: String) {}
+        }
+
+        val fastStore = ViewModelStore()
+        val fastVm = ViewModelProvider(
+            fastStore,
+            object : ViewModelProvider.Factory {
+                @Suppress("UNCHECKED_CAST")
+                override fun <T : ViewModel> create(modelClass: Class<T>): T = SplashViewModel(fastRepo) as T
+            },
+        )[SplashViewModel::class.java]
+        try {
+            runCurrent()
+            assertEquals(SplashDestination.Loading, fastVm.destination.value)
+
+            advanceTimeBy(TARMSAnimationEngine.SPLASH_HOLD_MS - 1L)
+            runCurrent()
+            assertEquals(SplashDestination.Loading, fastVm.destination.value)
+
+            advanceTimeBy(1L)
+            runCurrent()
+            assertEquals(SplashDestination.Dashboard, fastVm.destination.value)
+        } finally {
+            fastStore.clear()
+            runCurrent()
+        }
+
+        // Slow storage initialization beyond SPLASH_HOLD_MS blocks safely until init completes
+        val slowRepo = object : TelegramConnectionRepository {
+            override val connectionState: Flow<TelegramConnectionStatus> =
+                MutableStateFlow(TelegramConnectionStatus.Disconnected())
+            override suspend fun initializeFromStorage(): TelegramConnectionStatus {
+                delay(1_400L)
+                return TelegramConnectionStatus.Disconnected()
+            }
+            override suspend fun connect(rawBotToken: String, rawChatId: String) = AppResult.Failure("NA", "NA")
+            override suspend fun verifyActiveConnection() = AppResult.Failure("NA", "NA")
+            override suspend fun disconnect(reason: String) {}
+        }
+
+        val slowStore = ViewModelStore()
+        val slowVm = ViewModelProvider(
+            slowStore,
+            object : ViewModelProvider.Factory {
+                @Suppress("UNCHECKED_CAST")
+                override fun <T : ViewModel> create(modelClass: Class<T>): T = SplashViewModel(slowRepo) as T
+            },
+        )[SplashViewModel::class.java]
+        try {
+            advanceTimeBy(TARMSAnimationEngine.SPLASH_HOLD_MS)
+            runCurrent()
+            assertEquals(SplashDestination.Loading, slowVm.destination.value)
+
+            advanceTimeBy(500L)
+            runCurrent()
+            assertEquals(SplashDestination.TelegramSetup, slowVm.destination.value)
+        } finally {
+            slowStore.clear()
             runCurrent()
         }
     }

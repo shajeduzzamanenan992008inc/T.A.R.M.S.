@@ -432,16 +432,21 @@ class Phase2RedesignCoverageRobolectricTest {
     }
 
     @Test
-    fun `TARMSAnimationEngine enforces 5s startup-shutdown timings, lifecycle pausing, and reduced motion bypass`() {
-        assertEquals(5_000L, TARMSAnimationEngine.SPLASH_HOLD_MS)
+    fun `TARMSAnimationEngine enforces responsive interactive timings, 5s cinematic specs, lifecycle pausing, and reduced motion bypass`() {
+        assertEquals(900L, TARMSAnimationEngine.SPLASH_HOLD_MS)
         assertEquals(520, TARMSAnimationEngine.SPLASH_REVEAL_MS)
-        assertEquals(5_000, TARMSAnimationEngine.SHUTDOWN_INTERACTIVE_MS)
+        assertEquals(850, TARMSAnimationEngine.SHUTDOWN_INTERACTIVE_MS)
         assertEquals(5_000, TARMSAnimationEngine.STARTUP_DURATION_MS)
         assertEquals(5_000, TARMSAnimationEngine.SHUTDOWN_DURATION_MS)
         assertEquals(140, TARMSAnimationEngine.BUTTON_PRESS_MS)
         assertEquals(220, TARMSAnimationEngine.STATE_TRANSITION_MS)
         assertEquals(280, TARMSAnimationEngine.NAVIGATION_MS)
         assertEquals(300, TARMSAnimationEngine.CARD_ENTRANCE_MS)
+        assertEquals(TARMSAnimationEngine.InstantSpec, TARMSAnimationEngine.shutdownTransitionSpec(reducedMotion = true))
+        assertEquals(
+            TARMSAnimationEngine.ShutdownTweenSpec,
+            TARMSAnimationEngine.shutdownTransitionSpec(reducedMotion = false, durationMs = TARMSAnimationEngine.SHUTDOWN_DURATION_MS),
+        )
 
         val owner = object : LifecycleOwner {
             val registry = LifecycleRegistry(this).apply {

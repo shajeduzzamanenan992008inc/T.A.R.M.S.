@@ -3,14 +3,29 @@ package com.tarms.app.ui
 import android.content.pm.PackageManager
 import android.view.WindowManager
 import androidx.activity.ComponentActivity
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.consumeWindowInsets
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.isImeVisible
+import androidx.compose.foundation.layout.navigationBars
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.Dashboard
+import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material3.Text
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.test.assertIsDisplayed
@@ -21,6 +36,7 @@ import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.requestFocus
+import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
 import androidx.core.graphics.Insets
 import androidx.core.view.ViewCompat
@@ -31,6 +47,10 @@ import com.tarms.app.domain.model.ConsentRecord
 import com.tarms.app.domain.model.NetworkTransport
 import com.tarms.app.domain.model.ThemePreference
 import com.tarms.app.presentation.MainActivity
+import com.tarms.app.presentation.components.TARMSBottomNavigation
+import com.tarms.app.presentation.components.TarmsAnimatedFooter
+import com.tarms.app.presentation.components.TarmsFooterHeight
+import com.tarms.app.presentation.components.TarmsNavDestination
 import com.tarms.app.presentation.screens.connection.ConnectionStatusContent
 import com.tarms.app.presentation.screens.connection.ConnectionUiState
 import com.tarms.app.presentation.screens.pairing.PairingContent
@@ -313,5 +333,165 @@ class KeyboardImeLayoutRobolectricTest {
 
         dispatchImeInsets(requireNotNull(hostView), imeBottomPx = 0)
         composeRule.onNodeWithTag("ime_sensitive_bottom_bar").assertIsDisplayed()
+    }
+
+    @OptIn(ExperimentalLayoutApi::class)
+    @Test
+    fun `Adaptive footer and bottom nav hide during IME visibility and restore without duplicate inset padding`() {
+        var hostView: android.view.View? = null
+        var uiState by mutableStateOf(TelegramSetupUiState())
+        var contentHeightPx = 0
+
+        composeRule.setContent {
+            hostView = LocalView.current
+            val imeVisible = WindowInsets.isImeVisible
+            TarmsTheme(themePreference = ThemePreference.DARK) {
+                BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
+                    val showFooter = !imeVisible && maxHeight >= 420.dp
+                    Column(modifier = Modifier.fillMaxSize()) {
+                        Box(
+                            modifier = Modifier
+                                .weight(1f)
+                                .fillMaxWidth()
+                                .onSizeChanged { contentHeightPx = it.height }
+                                .let { mod ->
+                                    if (showFooter) {
+                                        mod
+                                            .consumeWindowInsets(WindowInsets.navigationBars)
+                                            .consumeWindowInsets(PaddingValues(bottom = TarmsFooterHeight))
+                                    } else {
+                                        mod
+                                    }
+                                },
+                        ) {
+                            TelegramSetupContent(
+                                state = uiState,
+                                onBotTokenChanged = { uiState = uiState.copy(botTokenInput = it) },
+                                onChatIdChanged = { uiState = uiState.copy(chatIdInput = it) },
+                                onToggleTokenVisibility = {},
+                                onConnectClick = {},
+                                onOpenBackendSettings = {},
+                            )
+                        }
+                        if (!imeVisible) {
+                            TARMSBottomNavigation(
+                                destinations = listOf(
+                                    TarmsNavDestination("Overview", Icons.Outlined.Dashboard, Icons.Outlined.Dashboard, "nav_overview_ime_test", true) {},
+                                    TarmsNavDestination("Settings", Icons.Outlined.Settings, Icons.Outlined.Settings, "nav_settings_ime_test", false) {},
+                                ),
+                                windowInsets = if (showFooter) WindowInsets(0, 0, 0, 0) else WindowInsets.navigationBars,
+                            )
+                        }
+                        AnimatedVisibility(visible = showFooter) {
+                            TarmsAnimatedFooter()
+                        }
+                    }
+                }
+            }
+        }
+        composeRule.waitForIdle()
+        val rootView = requireNotNull(hostView)
+
+        // Dispatch initial system bars without IME
+        dispatchImeInsets(rootView, imeBottomPx = 0)
+        val heightClosed = contentHeightPx
+        composeRule.onNodeWithTag("tarms_persistent_footer").assertIsDisplayed()
+        composeRule.onNodeWithTag("nav_overview_ime_test").assertIsDisplayed()
+
+        // Open keyboard: footer & bottom nav hide immediately, expanding usable content height
+        dispatchImeInsets(rootView, imeBottomPx = 960)
+        val heightWithIme = contentHeightPx
+        composeRule.onNodeWithTag("tarms_persistent_footer").assertDoesNotExist()
+        composeRule.onNodeWithTag("nav_overview_ime_test").assertDoesNotExist()
+        assertTrue(
+            "Expected content area to reclaim footer + bottom nav height when IME opens (closed=$heightClosed, open=$heightWithIme)",
+            heightWithIme > heightClosed,
+        )
+
+        // Ensure Bot Token, Chat ID, and Connect Bot remain accessible with IME open and footer hidden
+        composeRule.onNodeWithTag("telegram_bot_token_input").performScrollTo().performTextInput("7123456789:AAFakeAdaptiveFooterToken_12345")
+        composeRule.onNodeWithTag("telegram_chat_id_input").performScrollTo().performTextInput("123456789")
+        composeRule.onNodeWithTag("telegram_connect_button").performScrollTo().assertIsDisplayed()
+
+        // Close keyboard: footer & bottom nav restore cleanly with exact initial content height (zero leftover space)
+        dispatchImeInsets(rootView, imeBottomPx = 0)
+        composeRule.onNodeWithTag("tarms_persistent_footer").assertIsDisplayed()
+        composeRule.onNodeWithTag("nav_overview_ime_test").assertIsDisplayed()
+        assertEquals(heightClosed, contentHeightPx)
+    }
+
+    @OptIn(ExperimentalLayoutApi::class)
+    @Test
+    @Config(sdk = [35], qualifiers = "w640dp-h360dp-xxhdpi")
+    fun `Compact landscape height suppresses footer even without IME so input workspace is preserved`() {
+        var hostView: android.view.View? = null
+        var uiState by mutableStateOf(TelegramSetupUiState())
+
+        composeRule.setContent {
+            hostView = LocalView.current
+            val imeVisible = WindowInsets.isImeVisible
+            TarmsTheme(themePreference = ThemePreference.LIGHT) {
+                BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
+                    val showFooter = !imeVisible && maxHeight >= 420.dp
+                    Column(modifier = Modifier.fillMaxSize()) {
+                        Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
+                            TelegramSetupContent(
+                                state = uiState,
+                                onBotTokenChanged = { uiState = uiState.copy(botTokenInput = it) },
+                                onChatIdChanged = { uiState = uiState.copy(chatIdInput = it) },
+                                onToggleTokenVisibility = {},
+                                onConnectClick = {},
+                                onOpenBackendSettings = {},
+                            )
+                        }
+                        AnimatedVisibility(visible = showFooter) {
+                            TarmsAnimatedFooter()
+                        }
+                    }
+                }
+            }
+        }
+        composeRule.waitForIdle()
+        dispatchImeInsets(requireNotNull(hostView), imeBottomPx = 0)
+        composeRule.onNodeWithTag("tarms_persistent_footer").assertDoesNotExist()
+        composeRule.onNodeWithTag("telegram_bot_token_input").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithTag("telegram_connect_button").performScrollTo().assertIsDisplayed()
+    }
+
+    @Test
+    @Config(sdk = [35], qualifiers = "w320dp-h568dp-xxhdpi")
+    fun `TelegramSetupContent supports large fontScale 1_5x in Light theme with IME open without losing action reachability`() {
+        var uiState by mutableStateOf(TelegramSetupUiState())
+        var hostView: android.view.View? = null
+        var connectClicks = 0
+
+        composeRule.setContent {
+            hostView = LocalView.current
+            val baseDensity = LocalDensity.current
+            CompositionLocalProvider(
+                LocalDensity provides Density(density = baseDensity.density, fontScale = 1.5f),
+            ) {
+                TarmsTheme(themePreference = ThemePreference.LIGHT) {
+                    TelegramSetupContent(
+                        state = uiState,
+                        onBotTokenChanged = { uiState = uiState.copy(botTokenInput = it) },
+                        onChatIdChanged = { uiState = uiState.copy(chatIdInput = it) },
+                        onToggleTokenVisibility = {},
+                        onConnectClick = { connectClicks++ },
+                        onOpenBackendSettings = {},
+                    )
+                }
+            }
+        }
+        composeRule.waitForIdle()
+        dispatchImeInsets(requireNotNull(hostView), imeBottomPx = 780)
+
+        composeRule.onNodeWithTag("telegram_bot_token_input").performScrollTo().performTextInput("7123456789:AAFakeLargeFontScaleToken_123456")
+        composeRule.onNodeWithTag("telegram_chat_id_input").performScrollTo().performTextInput("555123456")
+        composeRule.onNodeWithTag("telegram_connect_button").performScrollTo().assertIsDisplayed().performClick()
+        composeRule.waitForIdle()
+
+        assertEquals(1, connectClicks)
+        assertEquals("555123456", uiState.chatIdInput)
     }
 }

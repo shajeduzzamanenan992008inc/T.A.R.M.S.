@@ -287,7 +287,7 @@ fun TARMSInputField(
         modifier = modifier
             .fillMaxWidth()
             .bringIntoViewRequester(bringIntoViewRequester)
-            .onFocusChanged { isFocused = it.isFocused },
+            .onFocusChanged { isFocused = it.hasFocus },
     )
 }
 

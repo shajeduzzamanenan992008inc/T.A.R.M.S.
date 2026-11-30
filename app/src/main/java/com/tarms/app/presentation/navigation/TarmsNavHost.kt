@@ -1,8 +1,17 @@
 package com.tarms.app.presentation.navigation
 
 import androidx.activity.compose.BackHandler
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.EnterTransition
+import androidx.compose.animation.ExitTransition
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.PaddingValues
@@ -44,6 +53,7 @@ import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
 import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
+import com.tarms.app.presentation.animation.TarmsMotion
 import com.tarms.app.presentation.animation.TarmsNavTransitions
 import com.tarms.app.presentation.animation.TarmsShutdownAnimation
 import com.tarms.app.presentation.animation.rememberReducedMotionEnabled
@@ -171,30 +181,40 @@ fun TarmsNavHost(
         )
     }
 
-    Column(
+    BoxWithConstraints(
         modifier = Modifier
             .fillMaxSize()
             .background(MaterialTheme.colorScheme.background),
     ) {
-        Box(
-            modifier = Modifier
-                .weight(1f)
-                .fillMaxWidth()
-                .consumeWindowInsets(WindowInsets.navigationBars)
-                .consumeWindowInsets(PaddingValues(bottom = TarmsFooterHeight)),
-        ) {
-            Scaffold(
-                containerColor = MaterialTheme.colorScheme.background,
-                contentWindowInsets = WindowInsets(0, 0, 0, 0),
-                bottomBar = {
-                    if (showChrome && !isExpandedLayout && !isImeVisible) {
-                        TARMSBottomNavigation(
-                            destinations = navDestinations,
-                            windowInsets = WindowInsets(0, 0, 0, 0),
-                        )
-                    }
-                },
-            ) { innerPadding ->
+        val showFooter = !isImeVisible && maxHeight >= 420.dp
+
+        Column(modifier = Modifier.fillMaxSize()) {
+            Box(
+                modifier = Modifier
+                    .weight(1f)
+                    .fillMaxWidth()
+                    .let { mod ->
+                        if (showFooter) {
+                            mod
+                                .consumeWindowInsets(WindowInsets.navigationBars)
+                                .consumeWindowInsets(PaddingValues(bottom = TarmsFooterHeight))
+                        } else {
+                            mod
+                        }
+                    },
+            ) {
+                Scaffold(
+                    containerColor = MaterialTheme.colorScheme.background,
+                    contentWindowInsets = WindowInsets(0, 0, 0, 0),
+                    bottomBar = {
+                        if (showChrome && !isExpandedLayout && !isImeVisible) {
+                            TARMSBottomNavigation(
+                                destinations = navDestinations,
+                                windowInsets = if (showFooter) WindowInsets(0, 0, 0, 0) else WindowInsets.navigationBars,
+                            )
+                        }
+                    },
+                ) { innerPadding ->
         Row(
             modifier = Modifier
                 .fillMaxSize()
@@ -350,8 +370,25 @@ fun TarmsNavHost(
                 visible = isShuttingDown,
                 onShutdownAnimationFinished = onExitApp,
             )
-        }
+            }
 
-        TarmsAnimatedFooter()
+            AnimatedVisibility(
+                visible = showFooter,
+                enter = if (reducedMotion) {
+                    EnterTransition.None
+                } else {
+                    fadeIn(tween(TarmsMotion.FAST_MS)) +
+                        expandVertically(tween(TarmsMotion.STATE_TRANSITION_MS), expandFrom = Alignment.Bottom)
+                },
+                exit = if (reducedMotion) {
+                    ExitTransition.None
+                } else {
+                    fadeOut(tween(TarmsMotion.FAST_MS)) +
+                        shrinkVertically(tween(TarmsMotion.STATE_TRANSITION_MS), shrinkTowards = Alignment.Bottom)
+                },
+            ) {
+                TarmsAnimatedFooter()
+            }
+        }
     }
 }
