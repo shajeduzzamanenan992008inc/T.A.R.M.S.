@@ -1,0 +1,32 @@
+Signature-Version: 1.0
+Created-By: Android Gradle 8.0.2
+SHA-256-Digest-Manifest: HOSp7mFGYgd9LqkEd5HT433qfZqgxx3AvATzRbAh6Cc=
+X-Android-APK-Signed: 2,3
+
+Name: AndroidManifest.xml
+SHA-256-Digest: AIuTBYr7PegUrQCoEN7eUPUAP333GQO07HtLbN1+g6g=
+
+Name: classes.dex
+SHA-256-Digest: zLWUBk9eYpNSZCk8x7ZcieMDvb6Qp8sleWzm3b6dXkc=
+
+Name: res/drawable/card_bg.xml
+SHA-256-Digest: G0q74M34LJNVDKbq1+5jW1CGLnm5oKE84pYSSHPOZB0=
+
+Name: res/drawable/ic_app.xml
+SHA-256-Digest: plfERDhHZ+NHW0eHw6BGjCrdQigcY7Gp32RdWz3GDB8=
+
+Name: res/drawable/ic_stat_guardian.xml
+SHA-256-Digest: dIIeKF2oHsau130Y/oP4Oe47nI9F6j6fDWE2T2dQ4YE=
+
+Name: res/layout/activity_main.xml
+SHA-256-Digest: pVNHe1ex9fgNkKY+u3uSKGR4izVqsnxoaXUK9LjEwfA=
+
+Name: res/xml/accessibility_service_config.xml
+SHA-256-Digest: KyO5PojGwRn78FPL8t7Ly1SZVp+oZuP7kCPxiP5Spz4=
+
+Name: res/xml/device_admin.xml
+SHA-256-Digest: wkIT8DxJQAL+CtdI1SSOc8OCfpteL6+PHGeLgx7Kypo=
+
+Name: resources.arsc
+SHA-256-Digest: on4XgckZfh7csEwf8mIAsZrEnzBeJdcjxlmdA/H0eCY=
+

@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <style name="Theme.Tarms" parent="android:Theme.Material.NoActionBar">
+        <item name="android:windowBackground">@color/tarms_window_bg</item>
+        <item name="android:windowAnimationStyle">@style/Theme.Tarms.WindowAnimations</item>
+    </style>
+
+    <style name="Theme.Tarms.WindowAnimations" parent="@android:style/Animation.Activity">
+        <item name="android:activityOpenEnterAnimation">@anim/tarms_startup_enter</item>
+        <item name="android:activityCloseExitAnimation">@anim/tarms_shutdown_exit</item>
+    </style>
+
+    <color name="tarms_window_bg">#070B14</color>
+</resources>

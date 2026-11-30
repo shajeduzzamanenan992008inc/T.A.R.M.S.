@@ -1,0 +1,159 @@
+name: T.A.R.M.S. Android & Backend CI
+
+on:
+  push:
+    branches: [ main ]
+  pull_request:
+    branches: [ main ]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: tarms-ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  backend-verify:
+    name: Backend Syntax & Integration Tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          check-latest: true
+
+      - name: Verify Node.js >= 22.13.0 for built-in node:sqlite
+        run: |
+          node -e "const [maj, min] = process.versions.node.split('.').map(Number); if (maj < 22 || (maj === 22 && min < 13)) { console.error('Node >= 22.13.0 required, got ' + process.versions.node); process.exit(1); }"
+
+      - name: Verify no prohibited secrets in backend
+        run: |
+          if grep -rnE '[0-9]{6,15}:[A-Za-z0-9_-]{25,}' backend/src backend/migrations; then
+            echo "Detected potential Telegram bot token in backend source."
+            exit 1
+          fi
+
+      - name: Syntax check and run backend integration tests
+        working-directory: backend
+        run: npm run check && npm test
+
+  build-and-verify:
+    name: Unit Tests, Debug APK & Android Lint
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    env:
+      EXPECTED_JAVA_MAJOR: '21'
+      EXPECTED_GRADLE_VERSION: '9.3.1'
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up JDK 21
+        id: setup-jdk
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+
+      - name: Explicitly configure JAVA_HOME and PATH
+        run: |
+          JDK_PATH="${{ steps.setup-jdk.outputs.path }}"
+          if [ -z "$JDK_PATH" ] || [ ! -x "$JDK_PATH/bin/java" ]; then
+            echo "Resolved JDK path is invalid: '$JDK_PATH'"
+            exit 1
+          fi
+          echo "JAVA_HOME=$JDK_PATH" >> "$GITHUB_ENV"
+          echo "$JDK_PATH/bin" >> "$GITHUB_PATH"
+          echo "Configured JAVA_HOME=$JDK_PATH"
+
+      - name: Make Gradle Wrapper executable
+        run: chmod +x ./gradlew
+
+      - name: Set up Gradle (Wrapper)
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: wrapper
+
+      - name: Verify JAVA_HOME and local Gradle Wrapper version (${{ env.EXPECTED_GRADLE_VERSION }})
+        run: |
+          echo "JAVA_HOME=$JAVA_HOME"
+          JAVA_VER_OUT=$("$JAVA_HOME/bin/java" -version 2>&1)
+          echo "$JAVA_VER_OUT"
+          echo "$JAVA_VER_OUT" | grep -Eq "version \"${EXPECTED_JAVA_MAJOR}\."
+          if ! grep -Eq "distributionUrl=.*gradle-${EXPECTED_GRADLE_VERSION}-" gradle/wrapper/gradle-wrapper.properties; then
+            echo "gradle/wrapper/gradle-wrapper.properties does not match local Gradle ${EXPECTED_GRADLE_VERSION}"
+            cat gradle/wrapper/gradle-wrapper.properties
+            exit 1
+          fi
+          GRADLE_VERSION_OUT=$(./gradlew --version --no-daemon -Dorg.gradle.java.home="$JAVA_HOME")
+          echo "$GRADLE_VERSION_OUT"
+          echo "$GRADLE_VERSION_OUT" | grep -q "Gradle ${EXPECTED_GRADLE_VERSION}"
+
+      - name: Verify no prohibited secrets or credentials in production source and docs
+        run: |
+          if grep -rnE '[0-9]{6,15}:[A-Za-z0-9_-]{25,}' app/src/main backend/src .github README.md docs; then
+            echo "Detected potential Telegram bot token in production source or docs."
+            exit 1
+          fi
+
+      - name: Materialize debug keystore from base64 if absent
+        run: |
+          if [ ! -f debug.keystore ] && [ -f debug.keystore.base64 ]; then
+            base64 -d debug.keystore.base64 > debug.keystore
+            echo "Materialized debug.keystore from debug.keystore.base64"
+          fi
+
+      - name: Run unit and Robolectric tests
+        run: ./gradlew :app:testDebugUnitTest --no-daemon --stacktrace -Dorg.gradle.java.home="$JAVA_HOME"
+
+      - name: Build Debug APK
+        run: ./gradlew :app:assembleDebug --no-daemon --stacktrace -Dorg.gradle.java.home="$JAVA_HOME"
+
+      - name: Run Android Lint
+        run: ./gradlew :app:lintDebug --no-daemon --stacktrace -Dorg.gradle.java.home="$JAVA_HOME"
+
+      - name: Build Release APK (R8)
+        run: ./gradlew :app:assembleRelease --no-daemon --stacktrace -Dorg.gradle.java.home="$JAVA_HOME"
+
+      - name: Upload Unit Test Reports
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: unit-test-reports
+          path: app/build/reports/tests/testDebugUnitTest/
+          if-no-files-found: warn
+
+      - name: Upload Android Lint Reports
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: android-lint-reports
+          path: |
+            app/build/reports/lint-results-debug.html
+            app/build/reports/lint-results-debug.xml
+          if-no-files-found: warn
+
+      - name: Upload Debug APK
+        if: success()
+        uses: actions/upload-artifact@v4
+        with:
+          name: tarms-debug-apk
+          path: app/build/outputs/apk/debug/*.apk
+          if-no-files-found: error
+
+      - name: Upload Unsigned Release APK
+        if: success()
+        uses: actions/upload-artifact@v4
+        with:
+          name: tarms-release-unsigned-apk
+          path: app/build/outputs/apk/release/*.apk
+          if-no-files-found: warn

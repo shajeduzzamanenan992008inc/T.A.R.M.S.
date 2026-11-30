@@ -1,0 +1,311 @@
+T.A.R.M.S. PUBLIC ATTRIBUTION NON-COMMERCIAL LICENSE
+Version 1.1 (TARMS-PANC-1.1)
+
+Copyright (c) 2026 Shajeduzzaman Enan
+Official Repository: https://github.com/shajeduzzamanenan992008inc/T.A.R.M.S.
+
+LICENSE STATUS AND EFFECTIVE DATE
+
+This text is the final adoption-ready license text for the Official Repository.
+It becomes effective only on the date the complete text is first published as
+LICENSE at the root of the default branch of the Official Repository while the
+Official Repository is publicly accessible (the "Effective Date"). The Effective
+Date is not backdated. Before that publication event, this file is a proposed
+license text and does not itself grant public reuse rights.
+
+SPDX-style identifier: LicenseRef-TARMS-PANC-1.1
+License category: Source-available; non-commercial; attribution-required.
+This is not an OSI-approved Open Source License.
+
+1. DEFINITIONS
+
+1.1 "Licensor" means Shajeduzzaman Enan, solely to the extent the Licensor owns
+or is authorized to license the relevant Original Project Materials.
+
+1.2 "Official Repository" means the repository identified in the header above.
+
+1.3 "Original Project Materials" means only those original source-code files,
+application and backend code, tests, scripts, project documentation, original
+diagrams, original project branding, and other materials in the Official
+Repository that (a) were created by the Licensor or are otherwise lawfully
+controlled by the Licensor, and (b) are not Excluded Materials under Section 2.
+
+1.4 "You" means the individual or legal entity exercising rights under this
+License.
+
+1.5 "Non-Commercial Purpose" means a purpose that is not intended for or
+primarily directed toward commercial advantage, monetary compensation, or
+business operation. The examples in Section 4 are controlling illustrations.
+
+1.6 "Derivative Work" means a modification, adaptation, translation, or work
+based upon Original Project Materials, to the extent recognized by applicable
+copyright law.
+
+2. SCOPE AND EXCLUDED MATERIALS
+
+2.1 Subject to this License, the Licensor offers the Original Project Materials
+in the Official Repository under the permissions and restrictions stated below.
+The repository's presence, a commit under an account, or inclusion in a project
+archive does not by itself establish that the Licensor owns every file.
+
+2.2 LEGACY APK REFERENCE ARCHIVE — NO RIGHTS GRANTED. The following repository
+paths are specifically excluded from this License and are not relicensed by it:
+
+    jadx-report.json
+    resources/              (the complete directory)
+    sources/                (the complete directory)
+    smali/                  (the complete directory)
+
+These are identified by the project documentation as read-only historical APK
+reference artifacts. Their ownership, copyright, and any applicable third-party
+rights remain with their respective owners. This License grants no permission
+to copy, modify, redistribute, publish, execute, or create derivative works
+from those excluded artifacts. Obtain permission from the relevant rights holder
+or rely on another independently applicable legal permission before using them.
+
+2.3 THIRD-PARTY AND PLATFORM MATERIALS. The following are not licensed under
+this License and remain subject to their own terms, notices, and permissions:
+
+(a) third-party libraries, frameworks, Gradle and Android tooling, build plugins,
+    SDKs, APIs, code generators, and transitive dependencies;
+(b) the Gradle Wrapper distribution files, including gradlew, gradlew.bat, and
+    gradle/wrapper/gradle-wrapper.jar, which retain their applicable upstream
+    license and notices (the wrapper scripts identify Apache License 2.0);
+(c) bundled typefaces, including app/src/main/res/font/jetbrains_mono.ttf,
+    app/src/main/res/font/plus_jakarta_sans.ttf, and
+    app/src/main/res/font/space_grotesk.ttf, which retain their respective
+    typeface licenses and notices;
+(d) third-party images, icons, logos, sample data, code snippets, or other assets
+    to the extent they are not owned or controlled by the Licensor; and
+(e) Android, Telegram, Google, hosting, network, and other external services,
+    trademarks, names, and interfaces.
+
+2.4 USER, CUSTOMER, AND OPERATOR MATERIALS. This License does not grant rights
+in device-owner data, Telegram messages, chat IDs, bot tokens, backend secrets,
+private keys, database contents, logs, diagnostics, screenshots, screen-share
+content, customer information, or any other user- or customer-supplied content.
+
+2.5 MIXED FILES. If a file contains both Original Project Materials and material
+excluded by this Section, this License applies only to the portion the Licensor
+is entitled to license. The excluded portion remains governed by its own rights.
+
+3. NON-COMMERCIAL PERMISSIONS
+
+From the Effective Date, and while You comply with this License, the Licensor
+grants You a worldwide, non-exclusive, royalty-free, non-transferable, revocable
+license to do the following with the Original Project Materials solely for
+Non-Commercial Purposes:
+
+(a) view, inspect, study, and evaluate the source code and documentation;
+(b) download, clone, make temporary or archival copies, and run the software;
+(c) build the Android application and backend for personal, educational,
+    research, accessibility, or other lawful non-commercial use;
+(d) modify, adapt, debug, and create Derivative Works;
+(e) self-host and deploy the software for personal or community use, provided
+    that the deployment is not a Commercial Use under Section 4; and
+(f) redistribute unmodified or modified copies in source or object form, subject
+    to the attribution, notice, and same-license requirements in Section 5.
+
+No rights are granted in any Excluded Materials or third-party materials.
+
+4. COMMERCIAL USE IS PROHIBITED WITHOUT WRITTEN PERMISSION
+
+4.1 You must not exercise any rights in the Original Project Materials for a
+Commercial Use unless the Licensor has first granted express written permission
+in a separate agreement signed or otherwise clearly authorized by the Licensor.
+
+4.2 Commercial Use includes, without limitation:
+
+(a) selling, licensing, sublicensing, renting, leasing, or otherwise monetizing
+    the software or a Derivative Work;
+(b) offering the software as paid hosting, SaaS, remote device management,
+    diagnostics, support, monitoring, or subscription services;
+(c) using the software to provide paid consulting, agency, integration,
+    implementation, maintenance, or support services to another person or entity;
+(d) embedding, bundling, or distributing it as part of a paid product, paid
+    service, or revenue-generating offering;
+(e) using it in the internal operations of a for-profit business or to obtain
+    commercial advantage, including managing business-owned or customer devices;
+(f) using it to fulfil a paid contract, service-level agreement, or customer
+    deliverable; or
+(g) using it in advertising-supported or otherwise monetized deployment where
+    the software materially contributes to the commercial offering.
+
+4.3 Payment is not the only test. A use may be Commercial Use even if You do not
+charge the end user directly. When uncertain, obtain written permission before
+using the Original Project Materials in a business or revenue-generating context.
+
+5. ATTRIBUTION, BRANDING, AND REDISTRIBUTION
+
+5.1 Every copy or redistribution of Original Project Materials, including a
+Derivative Work, must include a complete copy of this License and preserve all
+copyright, author, trademark, and attribution notices supplied with the materials.
+
+5.2 You must give clear, reasonable, and prominent attribution to:
+
+    T.A.R.M.S. — Telegram-based Android Remote Management System
+    Original Founder & Builder: Shajeduzzaman Enan
+    Official source: https://github.com/shajeduzzamanenan992008inc/T.A.R.M.S.
+
+5.3 You may identify your own modifications and may use a distinct name for a
+fork, provided that the original T.A.R.M.S. identity and attribution above remain
+visible and are not misleadingly presented as your own work. You must not imply
+that a fork, derivative, service, or distribution is official, endorsed,
+maintained, or supported by the Licensor unless the Licensor has expressly agreed
+in writing.
+
+5.4 You must mark materially modified files or provide a clear change notice so
+that recipients can distinguish your changes from the original project.
+
+5.5 You may redistribute Original Project Materials only under this License,
+without adding terms that remove or reduce the permissions and protections
+provided by this License. You may not relicense the Licensor's Original Project
+Materials under a permissive, proprietary, or commercial license without prior
+written permission.
+
+6. AI AND MACHINE-LEARNING RESTRICTIONS
+
+6.1 Without the Licensor's prior written permission, You must not use Original
+Project Materials to train, pre-train, fine-tune, distill, benchmark for model
+improvement, or otherwise improve a machine-learning or artificial-intelligence
+model or system. This restriction includes creating or contributing to training
+corpora, datasets, code corpora, evaluation datasets intended for model training
+or improvement, and synthetic training data derived from the materials.
+
+6.2 Ordinary, non-commercial AI-assisted software development is permitted only
+when all of the following are true: (a) You use the AI system as a coding,
+explanation, debugging, or documentation assistant for Your own permitted
+Non-Commercial Purpose; (b) the provider's applicable settings and terms do not
+allow Your submitted content to be used to train or improve its models; and
+(c) You do not upload Excluded Materials, secrets, credentials, or third-party
+content unless You have the right to do so.
+
+6.3 Section 6 does not restrict a third-party component according to its own
+license. It does not authorize You to submit user data, private messages,
+credentials, or confidential material to an AI service.
+
+7. DEVICE AUTHORIZATION, CONSENT, AND SAFETY CONDITIONS
+
+7.1 This License is a copyright license only. It does not grant permission to
+access, pair with, monitor, diagnose, control, or otherwise interact with any
+device, account, network, Telegram bot, backend, or external system.
+
+7.2 You may use the software only on devices You own or for which You have valid,
+express, informed, and appropriately scoped authorization from the device owner
+and any other person whose rights or data may be affected. Consent must be
+revocable, and You must stop the relevant operation when authorization is
+withdrawn or expires.
+
+7.3 You must not use, modify, or distribute the Original Project Materials to
+perform covert surveillance, unauthorized access, credential theft, harassment,
+stalking, data exfiltration, or any unlawful activity. You must not add or enable
+covert camera or microphone capture, silent background screen recording,
+unauthorized SMS/call/contact/notification harvesting, Accessibility abuse,
+permission bypass, stealth persistence, or arbitrary remote shell execution.
+
+7.4 T.A.R.M.S. documentation describes guided screen sharing as user-initiated
+and subject to the Android operating system's consent prompt. You must not remove
+or circumvent operating-system consent dialogs, visible foreground-service
+indicators, or other platform security controls.
+
+7.5 The documented uninstall workflow is scoped to T.A.R.M.S. itself and uses
+Android's official system uninstall confirmation. You must not modify or use the
+Original Project Materials to silently uninstall other applications, target
+third-party packages, block the device owner's ability to uninstall T.A.R.M.S.,
+or bypass the Android confirmation process. The device owner must retain normal
+control over the device and the ability to cancel or uninstall the application.
+
+7.6 You are solely responsible for ensuring that Your use complies with all
+applicable laws, platform policies, privacy obligations, and third-party rights.
+This License does not constitute legal advice or a security authorization.
+
+8. NO TRADEMARK OR ENDORSEMENT RIGHTS
+
+Except for the limited attribution obligations in Section 5, this License grants
+no right to use the Licensor's name, personal identity, logos, marks, or project
+branding as a product, company, service, or domain name, or in a way that implies
+endorsement. Any trademark rights remain with their respective owners.
+
+9. CONTRIBUTIONS AND THIRD-PARTY AUTHORSHIP
+
+9.1 Each contributor retains ownership of their own contributions, subject to
+any separate agreement or license they have made.
+
+9.2 A contribution is covered by this License only to the extent its author has
+lawfully granted the Licensor the rights needed to include it under this License.
+The existence of a commit, pull request, or file in the Official Repository does
+not automatically transfer copyright ownership to the Licensor.
+
+9.3 You must preserve third-party notices and comply with separate licenses for
+third-party code, fonts, artwork, and other incorporated materials.
+
+10. NO WARRANTY
+
+THE ORIGINAL PROJECT MATERIALS ARE PROVIDED "AS IS" AND "AS AVAILABLE", WITHOUT
+WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE, TITLE, NON-INFRINGEMENT, ACCURACY, SECURITY,
+AVAILABILITY, OR THAT THE SOFTWARE WILL BE ERROR-FREE OR UNINTERRUPTED. YOU ARE
+RESPONSIBLE FOR TESTING, CONFIGURATION, SECURITY REVIEW, BACKUPS, AND DEPLOYMENT.
+
+11. LIMITATION OF LIABILITY
+
+TO THE MAXIMUM EXTENT PERMITTED BY APPLICABLE LAW, THE LICENSOR AND CONTRIBUTORS
+WILL NOT BE LIABLE FOR ANY INDIRECT, INCIDENTAL, SPECIAL, EXEMPLARY, PUNITIVE,
+OR CONSEQUENTIAL DAMAGES, OR FOR LOSS OF DATA, PROFITS, REVENUE, BUSINESS,
+GOODWILL, DEVICE ACCESS, OR SERVICE AVAILABILITY, ARISING OUT OF OR RELATED TO
+THE ORIGINAL PROJECT MATERIALS OR THIS LICENSE, UNDER ANY LEGAL THEORY, EVEN IF
+ADVISED OF THE POSSIBILITY OF SUCH DAMAGES. NOTHING IN THIS LICENSE EXCLUDES
+LIABILITY THAT CANNOT LAWFULLY BE EXCLUDED OR LIMITED.
+
+12. TERMINATION
+
+12.1 The permissions granted to You terminate automatically if You materially
+breach this License. Upon termination, You must stop exercising the permissions
+granted by this License and stop redistributing the affected Original Project
+Materials, subject to rights that applicable law does not permit to be terminated.
+
+12.2 If the breach is reasonably capable of cure, the Licensor may reinstate the
+permissions by giving written notice that the breach has been cured or waived.
+No reinstatement is automatic.
+
+12.3 Sections concerning exclusions, commercial restrictions, attribution,
+AI-training restrictions, safety, third-party rights, warranty, liability, and
+interpretation survive to the extent necessary to give them effect.
+
+13. NO OBLIGATION TO PROVIDE SUPPORT
+
+The Licensor has no obligation to provide maintenance, updates, technical
+support, hosting, security fixes, compatibility changes, or future versions.
+Any such commitment must be stated in a separate written agreement.
+
+14. NO AUTOMATIC COMMERCIAL LICENSE
+
+This License does not grant commercial rights by implication, estoppel, custom,
+prior access, or repository visibility. Any commercial permission must be
+separately agreed in writing by the Licensor and must identify the authorized
+materials, use, term, and any applicable fees or conditions.
+
+15. SEVERABILITY AND INTERPRETATION
+
+If any provision is held unenforceable, it will be limited to the minimum extent
+necessary, and the remaining provisions will remain in effect. No ambiguity will
+be resolved as an automatic grant of commercial rights or rights in Excluded
+Materials. Applicable mandatory law prevails where it cannot lawfully be waived.
+
+16. GOVERNING LAW
+
+No governing law, court, or dispute forum is selected by this License. Any such
+term must be established by a separate written agreement or determined under
+applicable conflict-of-law rules. Nothing in this Section limits mandatory legal
+protections that apply to a party.
+
+17. ENTIRE LICENSE AND VERSION
+
+This document is the complete version 1.1 license text for the Original Project
+Materials described in Section 2. It replaces no separate third-party license,
+contributor agreement, trademark policy, privacy notice, or commercial agreement.
+The canonical copy, once published, is the root LICENSE file in the Official
+Repository. A copy elsewhere is informational unless expressly identified as an
+authorized mirror of that canonical file.
+
+END OF LICENSE

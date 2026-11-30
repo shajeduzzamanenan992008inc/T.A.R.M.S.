@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Greeky premium V3</string>
+    <string name="accessibility_label">Greeky premium V3 Guardian</string>
+    <string name="accessibility_desc">Greeky premium V3 অ্যাপের Guardian সহায়তার জন্য এই সার্ভিস সক্রিয় করুন (hard lock, screenshot, auto tap)</string>
+    <string name="permission_status">পারমিশন স্ট্যাটাস</string>
+</resources>

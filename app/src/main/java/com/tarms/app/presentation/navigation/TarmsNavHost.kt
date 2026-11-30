@@ -1,0 +1,331 @@
+package com.tarms.app.presentation.navigation
+
+import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.consumeWindowInsets
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.isImeVisible
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Dashboard
+import androidx.compose.material.icons.filled.Devices
+import androidx.compose.material.icons.filled.History
+import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material.icons.filled.SupportAgent
+import androidx.compose.material.icons.outlined.Dashboard
+import androidx.compose.material.icons.outlined.Devices
+import androidx.compose.material.icons.outlined.History
+import androidx.compose.material.icons.outlined.Settings
+import androidx.compose.material.icons.outlined.SupportAgent
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.windowsizeclass.WindowWidthSizeClass
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.unit.dp
+import androidx.navigation.NavDestination.Companion.hasRoute
+import androidx.navigation.NavGraph.Companion.findStartDestination
+import androidx.navigation.compose.NavHost
+import androidx.navigation.compose.composable
+import androidx.navigation.compose.currentBackStackEntryAsState
+import androidx.navigation.compose.rememberNavController
+import com.tarms.app.presentation.animation.TarmsNavTransitions
+import com.tarms.app.presentation.animation.TarmsShutdownAnimation
+import com.tarms.app.presentation.animation.rememberReducedMotionEnabled
+import com.tarms.app.presentation.components.TARMSBottomNavigation
+import com.tarms.app.presentation.components.TARMSNavigationRail
+import com.tarms.app.presentation.components.TarmsNavDestination
+import com.tarms.app.presentation.screens.about.AboutScreen
+import com.tarms.app.presentation.screens.connection.ConnectionStatusScreen
+import com.tarms.app.presentation.screens.dashboard.DashboardScreen
+import com.tarms.app.presentation.screens.deviceinfo.DeviceInfoScreen
+import com.tarms.app.presentation.screens.logs.AuditLogsScreen
+import com.tarms.app.presentation.screens.onboarding.OnboardingScreen
+import com.tarms.app.presentation.screens.pairing.PairingScreen
+import com.tarms.app.presentation.screens.permissions.PermissionsPrivacyScreen
+import com.tarms.app.presentation.screens.session.RemoteSessionScreen
+import com.tarms.app.presentation.screens.settings.SettingsScreen
+import com.tarms.app.presentation.screens.splash.SplashScreen
+import com.tarms.app.presentation.screens.telegramsetup.TelegramSetupScreen
+
+private data class TopLevelDestination(
+    val route: TarmsRoute,
+    val label: String,
+    val selectedIcon: ImageVector,
+    val unselectedIcon: ImageVector,
+    val testTag: String,
+)
+
+private val TOP_LEVEL_DESTINATIONS = listOf(
+    TopLevelDestination(
+        route = TarmsRoute.Dashboard,
+        label = "Overview",
+        selectedIcon = Icons.Filled.Dashboard,
+        unselectedIcon = Icons.Outlined.Dashboard,
+        testTag = "nav_tab_dashboard",
+    ),
+    TopLevelDestination(
+        route = TarmsRoute.RemoteSession,
+        label = "Session",
+        selectedIcon = Icons.Filled.SupportAgent,
+        unselectedIcon = Icons.Outlined.SupportAgent,
+        testTag = "nav_tab_session",
+    ),
+    TopLevelDestination(
+        route = TarmsRoute.DeviceInfo,
+        label = "Device",
+        selectedIcon = Icons.Filled.Devices,
+        unselectedIcon = Icons.Outlined.Devices,
+        testTag = "nav_tab_device",
+    ),
+    TopLevelDestination(
+        route = TarmsRoute.AuditLogs,
+        label = "Logs",
+        selectedIcon = Icons.Filled.History,
+        unselectedIcon = Icons.Outlined.History,
+        testTag = "nav_tab_logs",
+    ),
+    TopLevelDestination(
+        route = TarmsRoute.Settings,
+        label = "Settings",
+        selectedIcon = Icons.Filled.Settings,
+        unselectedIcon = Icons.Outlined.Settings,
+        testTag = "nav_tab_settings",
+    ),
+)
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+fun TarmsNavHost(
+    widthSizeClass: WindowWidthSizeClass,
+    onExitApp: () -> Unit = {},
+) {
+    val navController = rememberNavController()
+    val backStackEntry by navController.currentBackStackEntryAsState()
+    val currentDestination = backStackEntry?.destination
+    val reducedMotion = rememberReducedMotionEnabled()
+    var isShuttingDown by remember { mutableStateOf(false) }
+
+    val isRootExitDestination = currentDestination != null && (
+        currentDestination.hasRoute<TarmsRoute.Dashboard>() ||
+            currentDestination.hasRoute<TarmsRoute.TelegramSetup>() ||
+            currentDestination.hasRoute<TarmsRoute.Onboarding>()
+        )
+
+    BackHandler(enabled = isRootExitDestination && !isShuttingDown) {
+        isShuttingDown = true
+    }
+
+    val showChrome = currentDestination != null &&
+        !currentDestination.hasRoute<TarmsRoute.Splash>() &&
+        !currentDestination.hasRoute<TarmsRoute.Onboarding>() &&
+        !currentDestination.hasRoute<TarmsRoute.TelegramSetup>()
+
+    val isExpandedLayout = widthSizeClass != WindowWidthSizeClass.Compact
+    val isImeVisible = WindowInsets.isImeVisible
+
+    fun navigateTopLevel(route: TarmsRoute) {
+        val hasDashboardEntry = runCatching {
+            navController.getBackStackEntry<TarmsRoute.Dashboard>()
+        }.isSuccess
+        navController.navigate(route) {
+            if (hasDashboardEntry) {
+                popUpTo<TarmsRoute.Dashboard> {
+                    saveState = true
+                }
+            } else {
+                popUpTo(navController.graph.findStartDestination().id) {
+                    saveState = true
+                }
+            }
+            launchSingleTop = true
+            restoreState = true
+        }
+    }
+
+    val navDestinations = TOP_LEVEL_DESTINATIONS.map { dest ->
+        TarmsNavDestination(
+            label = dest.label,
+            selectedIcon = dest.selectedIcon,
+            unselectedIcon = dest.unselectedIcon,
+            testTag = dest.testTag,
+            selected = currentDestination?.hasRoute(dest.route::class) == true,
+            onClick = { navigateTopLevel(dest.route) },
+        )
+    }
+
+    Scaffold(
+        containerColor = MaterialTheme.colorScheme.background,
+        contentWindowInsets = WindowInsets(0, 0, 0, 0),
+        bottomBar = {
+            if (showChrome && !isExpandedLayout && !isImeVisible) {
+                TARMSBottomNavigation(destinations = navDestinations)
+            }
+        },
+    ) { innerPadding ->
+        Row(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(innerPadding)
+                .consumeWindowInsets(innerPadding),
+        ) {
+            if (showChrome && isExpandedLayout) {
+                TARMSNavigationRail(destinations = navDestinations)
+            }
+
+            Box(
+                modifier = Modifier.fillMaxSize(),
+                contentAlignment = Alignment.TopCenter,
+            ) {
+                NavHost(
+                    navController = navController,
+                    startDestination = TarmsRoute.Splash,
+                    modifier = Modifier
+                        .widthIn(max = 860.dp)
+                        .fillMaxSize(),
+                    enterTransition = TarmsNavTransitions.enter(reducedMotion),
+                    exitTransition = TarmsNavTransitions.exit(reducedMotion),
+                    popEnterTransition = TarmsNavTransitions.popEnter(reducedMotion),
+                    popExitTransition = TarmsNavTransitions.popExit(reducedMotion),
+                ) {
+                    composable<TarmsRoute.Splash> {
+                        SplashScreen(
+                            onNavigateToTelegramSetup = {
+                                navController.navigate(TarmsRoute.TelegramSetup) {
+                                    popUpTo<TarmsRoute.Splash> { inclusive = true }
+                                }
+                            },
+                            onNavigateToDashboard = {
+                                navController.navigate(TarmsRoute.Dashboard) {
+                                    popUpTo<TarmsRoute.Splash> { inclusive = true }
+                                }
+                            },
+                        )
+                    }
+
+                    composable<TarmsRoute.TelegramSetup> {
+                        TelegramSetupScreen(
+                            onConnectedNavigateToDashboard = {
+                                navController.navigate(TarmsRoute.Dashboard) {
+                                    popUpTo<TarmsRoute.TelegramSetup> { inclusive = true }
+                                }
+                            },
+                            onOpenBackendSettings = {
+                                navController.navigate(TarmsRoute.ConnectionStatus)
+                            },
+                        )
+                    }
+
+                    composable<TarmsRoute.Onboarding> {
+                        OnboardingScreen(
+                            onCompleted = {
+                                navController.navigate(TarmsRoute.Dashboard) {
+                                    popUpTo<TarmsRoute.Onboarding> { inclusive = true }
+                                }
+                            },
+                        )
+                    }
+
+                    composable<TarmsRoute.Dashboard> {
+                        DashboardScreen(
+                            onOpenPairing = { navController.navigate(TarmsRoute.Pairing) },
+                            onOpenSession = { navController.navigate(TarmsRoute.RemoteSession) },
+                            onOpenDeviceInfo = { navController.navigate(TarmsRoute.DeviceInfo) },
+                            onOpenPermissions = { navController.navigate(TarmsRoute.PermissionsPrivacy) },
+                            onOpenConnection = { navController.navigate(TarmsRoute.ConnectionStatus) },
+                            onOpenAuditLogs = { navController.navigate(TarmsRoute.AuditLogs) },
+                            onOpenTelegramSetup = { navController.navigate(TarmsRoute.TelegramSetup) },
+                            onRequestShutdown = { isShuttingDown = true },
+                        )
+                    }
+
+                    composable<TarmsRoute.Pairing> {
+                        PairingScreen(
+                            onNavigateBack = { navController.popBackStack() },
+                            onOpenConnection = { navController.navigate(TarmsRoute.ConnectionStatus) },
+                            onOpenPermissions = { navController.navigate(TarmsRoute.PermissionsPrivacy) },
+                        )
+                    }
+
+                    composable<TarmsRoute.DeviceInfo> {
+                        DeviceInfoScreen(
+                            onNavigateBack = { navController.popBackStack() },
+                        )
+                    }
+
+                    composable<TarmsRoute.RemoteSession> {
+                        RemoteSessionScreen(
+                            onNavigateBack = { navController.popBackStack() },
+                            onOpenPairing = { navController.navigate(TarmsRoute.Pairing) },
+                            onOpenPermissions = { navController.navigate(TarmsRoute.PermissionsPrivacy) },
+                        )
+                    }
+
+                    composable<TarmsRoute.PermissionsPrivacy> {
+                        PermissionsPrivacyScreen(
+                            onNavigateBack = { navController.popBackStack() },
+                        )
+                    }
+
+                    composable<TarmsRoute.ConnectionStatus> {
+                        ConnectionStatusScreen(
+                            onNavigateBack = { navController.popBackStack() },
+                        )
+                    }
+
+                    composable<TarmsRoute.AuditLogs> {
+                        AuditLogsScreen(
+                            onNavigateBack = { navController.popBackStack() },
+                        )
+                    }
+
+                    composable<TarmsRoute.Settings> {
+                        SettingsScreen(
+                            onNavigateBack = { navController.popBackStack() },
+                            onOpenPermissions = { navController.navigate(TarmsRoute.PermissionsPrivacy) },
+                            onOpenConnection = { navController.navigate(TarmsRoute.ConnectionStatus) },
+                            onOpenAbout = { navController.navigate(TarmsRoute.About) },
+                            onOpenTelegramSetup = { navController.navigate(TarmsRoute.TelegramSetup) },
+                            onTelegramDisconnected = {
+                                navController.navigate(TarmsRoute.TelegramSetup) {
+                                    popUpTo(navController.graph.findStartDestination().id) {
+                                        inclusive = true
+                                    }
+                                    launchSingleTop = true
+                                }
+                            },
+                            onConsentReset = {
+                                navController.navigate(TarmsRoute.Onboarding) {
+                                    popUpTo(navController.graph.findStartDestination().id) {
+                                        inclusive = true
+                                    }
+                                }
+                            },
+                        )
+                    }
+
+                    composable<TarmsRoute.About> {
+                        AboutScreen(
+                            onNavigateBack = { navController.popBackStack() },
+                        )
+                    }
+                }
+            }
+        }
+    }
+
+    TarmsShutdownAnimation(
+        visible = isShuttingDown,
+        onShutdownAnimationFinished = onExitApp,
+    )
+}

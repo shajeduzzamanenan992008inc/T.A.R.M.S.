@@ -1,0 +1,7 @@
+## License
+
+T.A.R.M.S. original project materials are provided under the **T.A.R.M.S. Public Attribution Non-Commercial License v1.1** (`LicenseRef-TARMS-PANC-1.1`). You may inspect, study, run, modify, and redistribute covered materials for permitted non-commercial purposes only, provided that the original T.A.R.M.S. identity, Founder & Builder attribution to **Shajeduzzaman Enan**, copyright notices, and complete license are preserved. Commercial use and AI/ML model training require prior written permission.
+
+**Important scope exclusions:** The legacy APK reference archive (`jadx-report.json`, `resources/`, `sources/`, and `smali/`), Gradle Wrapper distribution files, bundled typefaces, third-party libraries/assets, and user/customer data are not relicensed by the T.A.R.M.S. license. They remain subject to their own rights and notices. The license does not authorize access to or control of any device; device use requires valid owner authorization and explicit, revocable consent. Guided screen sharing must retain Android's system consent flow. Any uninstall flow must remain limited to T.A.R.M.S. itself and use Android's official confirmation dialog.
+
+See [`LICENSE`](LICENSE) for the complete terms. This custom license is source-available and non-commercial; it is not an OSI-approved Open Source License. It becomes effective only upon publication as the root `LICENSE` on the default branch while this repository is publicly accessible.

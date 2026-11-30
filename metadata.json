@@ -1,0 +1,8 @@
+{
+  "name": "T.A.R.M.S.",
+  "description": "Telegram-based Android Remote Management System — consent-first, Keystore-backed device pairing, diagnostics, and remote support session lifecycle.",
+  "requestFramePermissions": [],
+  "majorCapabilities": [
+    "MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"
+  ]
+}

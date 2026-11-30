@@ -1,0 +1,46 @@
+T.A.R.M.S. REPOSITORY LICENSE AUDIT
+Audit date: 2026-11-30
+Repository: https://github.com/shajeduzzamanenan992008inc/T.A.R.M.S.
+Default branch: main
+Latest inspected tree SHA: cf0565c5f48fe167e5ea594cf482e13d2cb3a878
+Tree entries: 421 (not truncated)
+Visibility: Private
+Root LICENSE: Not present at time of inspection
+
+CONFIRMED PROJECT IDENTITY
+- README title: T.A.R.M.S.
+- Full name: Telegram-based Android Remote Management System
+- Founder & Builder attribution in README: Shajeduzzaman Enan
+- Android application ID: com.tarms.app
+- Android app version: 1.0.0
+- Native application: Kotlin / Jetpack Compose / Material 3
+- Backend: Node.js 22.13+ / SQLite
+- Backend package name: tarms-backend; backend/package.json says private=true
+- Root build: Gradle Kotlin DSL; settings.gradle.kts names the root project TARMS
+
+LICENSE / SCOPE FINDINGS
+- No root LICENSE or LICENCE file was found in the inspected tree.
+- No root pyproject.toml or root package.json exists.
+- README and architecture documentation identify the following as read-only legacy APK reference artifacts: jadx-report.json, resources/, sources/, smali/.
+- The license explicitly excludes those legacy artifacts rather than purporting to relicense them.
+- Gradle wrapper scripts identify Apache License 2.0; wrapper distribution files are excluded from the custom license.
+- Bundled typefaces were found at:
+  app/src/main/res/font/jetbrains_mono.ttf
+  app/src/main/res/font/plus_jakarta_sans.ttf
+  app/src/main/res/font/space_grotesk.ttf
+  They are excluded and remain subject to their own font licenses/notices.
+- Third-party libraries, plugins, SDKs, APIs, trademarks, and externally supplied assets remain separately licensed.
+- User/device/customer data, Telegram content, credentials, tokens, keys, diagnostics, and screen-share content are expressly excluded.
+
+DEVICE-CONSENT / UNINSTALL SAFETY REVIEW
+- README describes explicit device-owner consent and states that covert capture/harvesting and arbitrary shell execution are excluded.
+- docs/security/OWNER-CONTROLLED-UNINSTALL.md describes remote uninstall requests as owner-controlled, signed, and subject to a physical user confirmation step.
+- The inspected uninstall implementation uses Android's official ACTION_DELETE confirmation and scopes the target to BuildConfig.APPLICATION_ID (com.tarms.app).
+- Documentation says the owner can cancel the Android confirmation and retain the app; standard Settings > Apps > Uninstall remains available.
+- The custom license therefore requires authorized devices, informed and revocable consent, Android system confirmation, and prohibits silent removal or bypasses.
+
+OWNERSHIP LIMITATION
+Recent commits are attributed to the repository owner's GitHub account, and README names Shajeduzzaman Enan as Founder & Builder. This is useful project context but is not a full copyright chain-of-title audit. The legacy archive and third-party components are explicitly excluded; contributor and asset provenance should still be reviewed before publication.
+
+NO-WRITE CONFIRMATION
+No repository files, branches, commits, pull requests, or settings were changed during this audit or package creation.

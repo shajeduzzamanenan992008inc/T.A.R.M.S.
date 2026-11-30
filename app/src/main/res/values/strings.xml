@@ -1,0 +1,30 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">T.A.R.M.S.</string>
+    <string name="app_full_name">Telegram-based Android Remote Management System</string>
+    <string name="app_tagline">Control. Connect. Manage.</string>
+    <string name="founder_name">Shajeduzzaman Enan</string>
+    <string name="founder_attribution">Founder &amp; Builder: Shajeduzzaman Enan</string>
+    <string name="cd_brand_shield">T.A.R.M.S. security shield emblem</string>
+    <string name="cd_back">Navigate back</string>
+    <string name="cd_refresh">Refresh data</string>
+    <string name="cd_shutdown">Shut down T.A.R.M.S.</string>
+    <string name="cd_status_indicator">Connection status indicator</string>
+    <string name="cd_copy_code">Copy pairing code</string>
+    <string name="title_connect_telegram_bot">Connect Your Telegram Bot</string>
+    <string name="label_telegram_bot_token">Telegram Bot Token</string>
+    <string name="placeholder_bot_token">Enter your Telegram Bot Token</string>
+    <string name="label_telegram_chat_id">Telegram Chat ID</string>
+    <string name="placeholder_chat_id">Enter your Telegram Chat ID</string>
+    <string name="cd_show_token">Show bot token</string>
+    <string name="cd_hide_token">Hide bot token</string>
+    <string name="action_connect_bot">Connect Bot</string>
+    <string name="action_disconnect_bot">Disconnect Bot</string>
+    <string name="disconnect_bot_dialog_title">Disconnect Telegram Bot?</string>
+    <string name="disconnect_bot_dialog_body">Disconnecting stops active Telegram communication and removes the saved Bot Token, Chat ID, and connection state from this device. You will need to connect a bot again to use Telegram-dependent features.</string>
+    <string name="disconnect_bot_botfather_note">Important: Disconnecting does not revoke the Telegram token itself. To permanently invalidate the token, open @BotFather in Telegram and run /revoke.</string>
+    <string name="screen_share_channel_name">Guided Screen Share</string>
+    <string name="screen_share_channel_desc">Persistent indicator while owner-consented screen sharing is active.</string>
+    <string name="screen_share_notif_title">T.A.R.M.S. Guided Screen Share Active</string>
+    <string name="action_stop_screen_share">Stop Sharing</string>
+</resources>

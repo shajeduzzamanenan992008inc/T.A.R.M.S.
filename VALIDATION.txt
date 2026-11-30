@@ -1,0 +1,28 @@
+T.A.R.M.S. PANC v1.1 PACKAGE VALIDATION
+Validation date: 2026-11-30
+
+Files included:
+- LICENSE
+- ADOPTION-INSTRUCTIONS.md
+- README-LICENSE-SECTION.md
+- REPOSITORY-AUDIT.txt
+- VALIDATION.txt
+
+Validation checks:
+- Custom identifier present: LicenseRef-TARMS-PANC-1.1
+- Effective-date trigger and no-backdating clause present
+- Non-commercial permissions and commercial-use prohibition present
+- Attribution and redistribution conditions present
+- AI/ML training restriction present
+- Legacy APK archive expressly excluded
+- Gradle Wrapper and bundled fonts excluded from custom license scope
+- User/customer data and credentials excluded
+- Device authorization, consent, screen-share, and owner-controlled uninstall conditions present
+- Third-party and contributor rights preserved
+- No unresolved placeholder tokens detected
+- GitHub writes/pushes/PRs: none
+
+Limitations:
+- This validation checks package text and internal consistency, not legal enforceability.
+- Full copyright ownership, asset provenance, and all third-party notices were not exhaustively audited.
+- No project build or runtime test was executed; this task created license documents only.

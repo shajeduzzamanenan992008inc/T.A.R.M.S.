@@ -1,0 +1,231 @@
+package com.tarms.app.di
+
+import com.tarms.app.core.common.SystemTimeProvider
+import com.tarms.app.core.common.TimeProvider
+import com.tarms.app.core.config.AppConfig
+import com.tarms.app.core.diagnostics.AndroidDeviceDiagnosticsProvider
+import com.tarms.app.core.diagnostics.DeviceDiagnosticsProvider
+import com.tarms.app.data.repository.DefaultAuditLogRepository
+import com.tarms.app.data.repository.DefaultConnectionRepository
+import com.tarms.app.data.repository.DefaultConsentRepository
+import com.tarms.app.data.repository.DefaultDiagnosticsRepository
+import com.tarms.app.data.repository.DefaultPairingRepository
+import com.tarms.app.data.repository.DefaultSettingsRepository
+import com.tarms.app.data.repository.DefaultTelegramConnectionRepository
+import com.tarms.app.domain.repository.AuditLogRepository
+import com.tarms.app.domain.repository.ConnectionRepository
+import com.tarms.app.domain.repository.ConsentRepository
+import com.tarms.app.domain.repository.DiagnosticsRepository
+import com.tarms.app.domain.repository.PairingRepository
+import com.tarms.app.domain.repository.SettingsRepository
+import com.tarms.app.domain.repository.TelegramConnectionRepository
+import com.tarms.app.networking.DefaultTelegramGateway
+import com.tarms.app.networking.DefaultTelegramVerificationService
+import com.tarms.app.networking.TelegramGatewayContract
+import com.tarms.app.networking.TelegramVerificationService
+import com.tarms.app.networking.api.TarmsBackendApi
+import com.tarms.app.networking.api.TelegramBotApi
+import com.tarms.app.networking.interceptor.HttpsEnforcementInterceptor
+import com.tarms.app.networking.interceptor.RedactingHttpLogger
+import com.tarms.app.security.identity.AndroidKeyStoreDeviceIdentityManager
+import com.tarms.app.security.identity.DeviceIdentityManager
+import com.tarms.app.security.pairing.PairingCodeGenerator
+import com.tarms.app.security.pairing.SecurePairingCodeGenerator
+import com.tarms.app.security.validation.SecurityValidator
+import com.tarms.app.security.vault.AndroidKeyStoreCryptoEngine
+import com.tarms.app.security.vault.DeviceAuthCrypto
+import com.tarms.app.security.vault.DeviceAuthKeyStoreCryptoEngine
+import com.tarms.app.security.vault.DeviceAuthVault
+import com.tarms.app.security.vault.KeystoreDeviceAuthVault
+import com.tarms.app.security.vault.KeystoreTelegramCredentialVault
+import com.tarms.app.security.vault.TelegramCredentialVault
+import com.tarms.app.security.vault.VaultCryptoEngine
+import com.tarms.app.service.AndroidScreenShareController
+import com.tarms.app.service.ScreenShareController
+import dagger.Binds
+import dagger.Module
+import dagger.Provides
+import dagger.hilt.InstallIn
+import dagger.hilt.components.SingletonComponent
+import kotlinx.serialization.json.Json
+import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.OkHttpClient
+import okhttp3.logging.HttpLoggingInterceptor
+import retrofit2.Retrofit
+import retrofit2.converter.kotlinx.serialization.asConverterFactory
+import java.util.concurrent.TimeUnit
+import javax.inject.Singleton
+
+@Module
+@InstallIn(SingletonComponent::class)
+object NetworkAndConfigModule {
+
+    @Provides
+    @Singleton
+    fun provideAppConfig(): AppConfig = AppConfig()
+
+    @Provides
+    @Singleton
+    fun provideTimeProvider(): TimeProvider = SystemTimeProvider()
+
+    @Provides
+    @Singleton
+    fun provideJson(): Json = Json {
+        ignoreUnknownKeys = true
+        encodeDefaults = true
+        classDiscriminator = "type"
+    }
+
+    @Provides
+    @Singleton
+    fun provideOkHttpClient(
+        validator: SecurityValidator,
+    ): OkHttpClient {
+        val logging = HttpLoggingInterceptor(RedactingHttpLogger(validator)).apply {
+            level = HttpLoggingInterceptor.Level.BASIC
+        }
+        return OkHttpClient.Builder()
+            .connectTimeout(15, TimeUnit.SECONDS)
+            .readTimeout(20, TimeUnit.SECONDS)
+            .writeTimeout(15, TimeUnit.SECONDS)
+            .addInterceptor(HttpsEnforcementInterceptor())
+            .addInterceptor(logging)
+            .build()
+    }
+
+    @Provides
+    @Singleton
+    fun provideTarmsBackendApi(
+        okHttpClient: OkHttpClient,
+        json: Json,
+    ): TarmsBackendApi {
+        return Retrofit.Builder()
+            .baseUrl("https://placeholder.invalid/")
+            .client(okHttpClient)
+            .addConverterFactory(json.asConverterFactory("application/json".toMediaType()))
+            .build()
+            .create(TarmsBackendApi::class.java)
+    }
+
+    @Provides
+    @Singleton
+    fun provideTelegramBotApi(
+        okHttpClient: OkHttpClient,
+        json: Json,
+    ): TelegramBotApi {
+        return Retrofit.Builder()
+            .baseUrl("https://api.telegram.org/")
+            .client(okHttpClient)
+            .addConverterFactory(json.asConverterFactory("application/json".toMediaType()))
+            .build()
+            .create(TelegramBotApi::class.java)
+    }
+}
+
+@Module
+@InstallIn(SingletonComponent::class)
+abstract class BindingsModule {
+
+    @Binds
+    @Singleton
+    abstract fun bindDiagnosticsProvider(
+        impl: AndroidDeviceDiagnosticsProvider,
+    ): DeviceDiagnosticsProvider
+
+    @Binds
+    @Singleton
+    abstract fun bindPairingCodeGenerator(
+        impl: SecurePairingCodeGenerator,
+    ): PairingCodeGenerator
+
+    @Binds
+    @Singleton
+    abstract fun bindDeviceIdentityManager(
+        impl: AndroidKeyStoreDeviceIdentityManager,
+    ): DeviceIdentityManager
+
+    @Binds
+    @Singleton
+    abstract fun bindVaultCryptoEngine(
+        impl: AndroidKeyStoreCryptoEngine,
+    ): VaultCryptoEngine
+
+    @Binds
+    @Singleton
+    @DeviceAuthCrypto
+    abstract fun bindDeviceAuthVaultCryptoEngine(
+        impl: DeviceAuthKeyStoreCryptoEngine,
+    ): VaultCryptoEngine
+
+    @Binds
+    @Singleton
+    abstract fun bindTelegramCredentialVault(
+        impl: KeystoreTelegramCredentialVault,
+    ): TelegramCredentialVault
+
+    @Binds
+    @Singleton
+    abstract fun bindDeviceAuthVault(
+        impl: KeystoreDeviceAuthVault,
+    ): DeviceAuthVault
+
+    @Binds
+    @Singleton
+    abstract fun bindTelegramVerificationService(
+        impl: DefaultTelegramVerificationService,
+    ): TelegramVerificationService
+
+    @Binds
+    @Singleton
+    abstract fun bindTelegramGatewayContract(
+        impl: DefaultTelegramGateway,
+    ): TelegramGatewayContract
+
+    @Binds
+    @Singleton
+    abstract fun bindAuditLogRepository(
+        impl: DefaultAuditLogRepository,
+    ): AuditLogRepository
+
+    @Binds
+    @Singleton
+    abstract fun bindConsentRepository(
+        impl: DefaultConsentRepository,
+    ): ConsentRepository
+
+    @Binds
+    @Singleton
+    abstract fun bindSettingsRepository(
+        impl: DefaultSettingsRepository,
+    ): SettingsRepository
+
+    @Binds
+    @Singleton
+    abstract fun bindPairingRepository(
+        impl: DefaultPairingRepository,
+    ): PairingRepository
+
+    @Binds
+    @Singleton
+    abstract fun bindTelegramConnectionRepository(
+        impl: DefaultTelegramConnectionRepository,
+    ): TelegramConnectionRepository
+
+    @Binds
+    @Singleton
+    abstract fun bindDiagnosticsRepository(
+        impl: DefaultDiagnosticsRepository,
+    ): DiagnosticsRepository
+
+    @Binds
+    @Singleton
+    abstract fun bindConnectionRepository(
+        impl: DefaultConnectionRepository,
+    ): ConnectionRepository
+
+    @Binds
+    @Singleton
+    abstract fun bindScreenShareController(
+        impl: AndroidScreenShareController,
+    ): ScreenShareController
+}
