@@ -1327,8 +1327,16 @@ export class SqliteStore {
     return entry;
   }
 
-  createVerifiedBackup(backupPath, nowMs = this.now()) {
+  createVerifiedBackup(backupPath, nowMs = this.now(), options = {}) {
     const resolved = path.resolve(backupPath);
+    if (options.allowedDir) {
+      const allowedBase = path.resolve(options.allowedDir);
+      if (!resolved.startsWith(allowedBase + path.sep)) {
+        const err = new Error('Backup target outside configured backup directory.');
+        err.code = 'BACKUP_PATH_OUTSIDE_ALLOWED_DIR';
+        throw err;
+      }
+    }
     fs.mkdirSync(path.dirname(resolved), { recursive: true });
     if (fs.existsSync(resolved)) {
       fs.unlinkSync(resolved);
@@ -1338,9 +1346,10 @@ export class SqliteStore {
     const escapedPath = resolved.replace(/'/g, "''");
     this.db.exec(`VACUUM INTO '${escapedPath}';`);
 
-    const verification = SqliteStore.verifyBackupArchive(resolved);
+    const verification = SqliteStore.verifyBackupArchive(resolved, options);
     const rec = {
       backupId: `bkp_${nowMs}_${crypto.randomBytes(3).toString('hex')}`,
+      filename: path.basename(resolved),
       fileHashSha256: verification.fileHashSha256,
       sizeBytes: verification.sizeBytes,
       integrityStatus: verification.ok ? 'OK' : verification.integrityStatus,
@@ -1352,13 +1361,27 @@ export class SqliteStore {
       this.state.backupVerifications.length = 100;
     }
     this.persist();
-    return { ...rec, backupPath: resolved, ok: verification.ok };
+    return { ...rec, ok: verification.ok };
   }
 
-  static verifyBackupArchive(backupPath) {
+  static verifyBackupArchive(backupPath, options = {}) {
     const resolved = path.resolve(backupPath);
+    const filename = path.basename(resolved);
+    if (options.allowedDir) {
+      const allowedBase = path.resolve(options.allowedDir);
+      if (!resolved.startsWith(allowedBase + path.sep)) {
+        return {
+          ok: false,
+          filename,
+          fileHashSha256: '',
+          sizeBytes: 0,
+          integrityStatus: 'BACKUP_PATH_OUTSIDE_ALLOWED_DIR',
+          verifiedTablesCount: 0,
+        };
+      }
+    }
     if (!fs.existsSync(resolved)) {
-      return { ok: false, fileHashSha256: '', sizeBytes: 0, integrityStatus: 'FILE_MISSING', verifiedTablesCount: 0 };
+      return { ok: false, filename, fileHashSha256: '', sizeBytes: 0, integrityStatus: 'FILE_MISSING', verifiedTablesCount: 0 };
     }
     const bytes = fs.readFileSync(resolved);
     const fileHashSha256 = crypto.createHash('sha256').update(bytes).digest('hex');
@@ -1372,17 +1395,19 @@ export class SqliteStore {
       const verifiedTablesCount = Number(tableCountRow?.cnt || 0);
       return {
         ok: integrityStatus === 'ok' && verifiedTablesCount > 0,
+        filename,
         fileHashSha256,
         sizeBytes,
         integrityStatus,
         verifiedTablesCount,
       };
-    } catch (err) {
+    } catch {
       return {
         ok: false,
+        filename,
         fileHashSha256,
         sizeBytes,
-        integrityStatus: err?.message || 'CORRUPT',
+        integrityStatus: 'CORRUPT_OR_UNREADABLE',
         verifiedTablesCount: 0,
       };
     } finally {

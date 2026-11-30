@@ -710,6 +710,13 @@ export function createTarmsBackendApp({
         s.screenShareActive = false;
       }
     }
+    for (const ws of Object.values(store.state.webrtcSessions || {})) {
+      if (ws.deviceId === device.deviceId && ws.state !== 'CLOSED') {
+        ws.state = 'CLOSED';
+        ws.closedReason = 'Device unpaired by owner';
+        ws.updatedAtEpochMs = nowMs;
+      }
+    }
     delete store.state.pairingChallenges[device.deviceId];
     device.status = 'UNPAIRED';
     device.deviceTokenHash = '';
@@ -975,6 +982,13 @@ export function createTarmsBackendApp({
     session.status = 'REVOKED';
     session.screenShareActive = false;
     session.revocationReason = redactSecrets(String(body.reason || 'Revoked by device owner'));
+    for (const ws of Object.values(store.state.webrtcSessions || {})) {
+      if (ws.sessionId === session.sessionId && ws.state !== 'CLOSED') {
+        ws.state = 'CLOSED';
+        ws.closedReason = session.revocationReason || 'Session revoked by device owner';
+        ws.updatedAtEpochMs = nowMs;
+      }
+    }
     store.appendTimelineEvent(
       {
         sessionId: session.sessionId,

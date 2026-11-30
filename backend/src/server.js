@@ -1,9 +1,27 @@
 import { createTarmsBackendApp } from './app.js';
-import { loadConfig } from './config.js';
+import { assertValidConfig, loadConfig } from './config.js';
+import { createLogger } from './logger.js';
 import { TelegramPoller } from './telegramGateway.js';
 
 const config = loadConfig();
-const { server, gateway, automationEngine, logger, close } = createTarmsBackendApp({ config });
+const bootLogger = createLogger({ level: config.logLevel });
+
+let validation;
+try {
+  validation = assertValidConfig(config);
+} catch (err) {
+  bootLogger.error('startup_config_invalid', {
+    code: err.code || 'INVALID_CONFIGURATION',
+    errors: err.validationErrors || [err.message],
+  });
+  process.exit(1);
+}
+
+for (const warning of validation.warnings) {
+  bootLogger.warn('startup_config_warning', { message: warning });
+}
+
+const { server, gateway, automationEngine, logger, close } = createTarmsBackendApp({ config, logger: bootLogger });
 
 let poller = null;
 if (config.telegramPollingEnabled && config.telegramBotToken) {
@@ -23,12 +41,15 @@ automationTimer.unref?.();
 
 server.listen(config.port, config.host, () => {
   logger.info('server_started', {
+    nodeEnv: config.nodeEnv,
     host: config.host,
     port: config.port,
     dbFile: config.dbFile === ':memory:' ? ':memory:' : 'configured',
     telegramPollingEnabled: Boolean(poller),
     hasExplicitTokenSecret: config.hasExplicitTokenSecret,
+    adminSecretConfigured: Boolean(config.adminApiSecret),
     webhookSecretConfigured: Boolean(config.telegramWebhookSecret),
+    turnConfigured: Boolean(config.turnUrls.length > 0 && config.turnSharedSecret),
   });
 });
 

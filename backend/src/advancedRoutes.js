@@ -178,34 +178,65 @@ export function createAdvancedRoutes({
     },
 
     async handleAdvancedRequest({ method, pathname, parsedUrl, req, body, authenticateBearer, requestId, nowMs, respond }) {
-      // Admin SQLite Backup & Verification (never raw DB export)
+      // Admin SQLite Backup & Verification (never raw DB export, never leak OS paths)
+      const resolveBackupTarget = (rawFilename) => {
+        const baseDir = path.resolve(config.backupDir || './data/backups');
+        const trimmed = String(rawFilename || '').trim();
+        if (!trimmed || trimmed.includes('/') || trimmed.includes('\\') || trimmed.includes('..')) {
+          return { ok: false, code: 'INVALID_BACKUP_FILENAME', message: 'Backup filename must be a plain filename without directory separators.' };
+        }
+        const safeName = trimmed.replace(/[^A-Za-z0-9._-]/g, '_');
+        if (!safeName || safeName === '.' || safeName === '..' || safeName.length > 120) {
+          return { ok: false, code: 'INVALID_BACKUP_FILENAME', message: 'Invalid backup filename.' };
+        }
+        const resolved = path.resolve(baseDir, safeName);
+        if (!resolved.startsWith(baseDir + path.sep)) {
+          return { ok: false, code: 'BACKUP_PATH_OUTSIDE_ALLOWED_DIR', message: 'Backup path escapes configured backup directory.' };
+        }
+        return { ok: true, baseDir, safeName, resolved };
+      };
+
       if (method === 'POST' && pathname === '/v1/admin/backup') {
         const admin = authenticateAdmin(req);
         if (!admin.ok) return respond(admin.status, { ...admin, requestId, serverTimeEpochMs: nowMs });
-        const name = String(body.filename || `tarms-backup-${nowMs}.sqlite`).replace(/[^A-Za-z0-9._-]/g, '_');
-        const targetPath = path.resolve(config.backupDir || './data/backups', name);
-        const rec = store.createVerifiedBackup(targetPath, nowMs);
-        return respond(rec.ok ? 200 : 500, { ...rec, requestId, serverTimeEpochMs: nowMs });
+        const rawName = body.filename === undefined || body.filename === null || String(body.filename).trim() === ''
+          ? `tarms-backup-${nowMs}.sqlite`
+          : body.filename;
+        const target = resolveBackupTarget(rawName);
+        if (!target.ok) {
+          return respond(400, { code: target.code, message: target.message, requestId, serverTimeEpochMs: nowMs });
+        }
+        try {
+          const rec = store.createVerifiedBackup(target.resolved, nowMs, { allowedDir: target.baseDir });
+          const { backupPath: _backupPath, ...safeRec } = rec;
+          return respond(safeRec.ok ? 200 : 500, { ...safeRec, requestId, serverTimeEpochMs: nowMs });
+        } catch {
+          return respond(500, { code: 'BACKUP_FAILED', message: 'Unable to create verified database backup.', requestId, serverTimeEpochMs: nowMs });
+        }
       }
 
       if (method === 'POST' && pathname === '/v1/admin/backup/verify') {
         const admin = authenticateAdmin(req);
         if (!admin.ok) return respond(admin.status, { ...admin, requestId, serverTimeEpochMs: nowMs });
-        const name = String(body.filename || '').replace(/[^A-Za-z0-9._-]/g, '_');
-        if (!name) {
+        if (!body.filename || String(body.filename).trim() === '') {
           return respond(400, { code: 'BACKUP_FILENAME_REQUIRED', message: 'Backup filename is required.', requestId, serverTimeEpochMs: nowMs });
         }
-        const targetPath = path.resolve(config.backupDir || './data/backups', name);
-        const result = store.constructor.verifyBackupArchive
-          ? store.constructor.verifyBackupArchive(targetPath)
+        const target = resolveBackupTarget(body.filename);
+        if (!target.ok) {
+          return respond(400, { code: target.code, message: target.message, requestId, serverTimeEpochMs: nowMs });
+        }
+        const rawResult = store.constructor.verifyBackupArchive
+          ? store.constructor.verifyBackupArchive(target.resolved, { allowedDir: target.baseDir })
           : { ok: false, integrityStatus: 'UNSUPPORTED' };
-        return respond(result.ok ? 200 : 422, { ...result, filename: name, requestId, serverTimeEpochMs: nowMs });
+        const { backupPath: _backupPath, ...safeResult } = rawResult;
+        return respond(safeResult.ok ? 200 : 422, { ...safeResult, filename: target.safeName, requestId, serverTimeEpochMs: nowMs });
       }
 
       if (method === 'GET' && pathname === '/v1/admin/backups') {
         const admin = authenticateAdmin(req);
         if (!admin.ok) return respond(admin.status, { ...admin, requestId, serverTimeEpochMs: nowMs });
-        return respond(200, { backups: store.state.backupVerifications || [], requestId, serverTimeEpochMs: nowMs });
+        const safeBackups = (store.state.backupVerifications || []).map(({ backupPath: _bp, ...rest }) => rest);
+        return respond(200, { backups: safeBackups, requestId, serverTimeEpochMs: nowMs });
       }
 
       // All remaining /v1/* advanced routes require authenticated device/session Bearer token
@@ -959,14 +990,47 @@ export function createAdvancedRoutes({
       }
 
       // F1 WebRTC Screen Sharing Signaling & STUN/TURN REST Credentials
+      const isSupportSessionActiveForWebRtc = (sessionId) => {
+        const s = store.state.sessions[sessionId];
+        return Boolean(
+          s &&
+          !s.revoked &&
+          nowMs < s.expiresAtEpochMs &&
+          Array.isArray(s.activeScopes) &&
+          s.activeScopes.includes('GUIDED_SCREEN_SHARE'),
+        );
+      };
+
       if (method === 'GET' && pathname === '/v1/webrtc/ice-config') {
         return respond(200, { ...getIceConfig(nowMs, auth.device.deviceId), serverTimeEpochMs: nowMs });
+      }
+
+      if (method === 'GET' && pathname === '/v1/webrtc/sessions') {
+        const ownedIds = new Set(getOwnedDevices(auth.device).map((d) => d.deviceId));
+        const deviceFilter = String(parsedUrl.searchParams.get('deviceId') || '').trim();
+        let mutated = false;
+        const sessions = Object.values(store.state.webrtcSessions || {})
+          .filter((ws) => ownedIds.has(ws.deviceId) && (!deviceFilter || ws.deviceId === deviceFilter))
+          .map((ws) => {
+            if (ws.state !== 'CLOSED' && (!isSupportSessionActiveForWebRtc(ws.sessionId) || nowMs >= ws.expiresAtEpochMs)) {
+              const parent = store.state.sessions[ws.sessionId];
+              ws.state = 'CLOSED';
+              ws.closedReason = parent?.revoked ? 'Parent support session revoked' : 'Support or WebRTC session expired';
+              ws.updatedAtEpochMs = nowMs;
+              mutated = true;
+            }
+            return ws;
+          })
+          .filter((ws) => ws.state !== 'CLOSED')
+          .sort((a, b) => b.updatedAtEpochMs - a.updatedAtEpochMs);
+        if (mutated) store.persist();
+        return respond(200, { webrtcSessions: sessions, serverTimeEpochMs: nowMs });
       }
 
       if (method === 'POST' && pathname === '/v1/webrtc/sessions/offer') {
         const sessionId = String(body.sessionId || auth.session?.sessionId || '');
         const session = store.state.sessions[sessionId];
-        if (!session || session.deviceId !== auth.device.deviceId || session.revoked || nowMs >= session.expiresAtEpochMs) {
+        if (!session || session.deviceId !== auth.device.deviceId || (auth.session && auth.session.sessionId !== sessionId) || session.revoked || nowMs >= session.expiresAtEpochMs) {
           return respond(403, { code: 'SESSION_INVALID', message: 'Active non-expired session required for WebRTC signaling.', requestId, serverTimeEpochMs: nowMs });
         }
         if (!session.activeScopes.includes('GUIDED_SCREEN_SHARE')) {
@@ -976,8 +1040,8 @@ export function createAdvancedRoutes({
           return respond(403, { code: 'SCREEN_SHARE_CONSENT_REQUIRED', message: 'Explicit MediaProjection owner consent required.', requestId, serverTimeEpochMs: nowMs });
         }
         const offerSdp = String(body.offerSdp || '').trim();
-        if (!offerSdp) {
-          return respond(400, { code: 'OFFER_SDP_REQUIRED', message: 'Non-empty SDP offer is required.', requestId, serverTimeEpochMs: nowMs });
+        if (!offerSdp || !offerSdp.includes('v=0') || offerSdp.length > 65_536) {
+          return respond(400, { code: 'OFFER_SDP_REQUIRED', message: 'Valid SDP offer payload is required.', requestId, serverTimeEpochMs: nowMs });
         }
         const iceConfig = getIceConfig(nowMs, auth.device.deviceId);
         const webrtcId = `rtc_${nowMs}_${crypto.randomBytes(4).toString('hex')}`;
@@ -1019,17 +1083,39 @@ export function createAdvancedRoutes({
         const access = canAccessDevice(auth.device, ws.deviceId, (ev) => automationEngine.evaluateSuspiciousActivity(ev, nowMs));
         if (!access.ok) return respond(access.status, { ...access, requestId, serverTimeEpochMs: nowMs });
 
+        if (ws.state !== 'CLOSED' && (!isSupportSessionActiveForWebRtc(ws.sessionId) || nowMs >= ws.expiresAtEpochMs)) {
+          const parent = store.state.sessions[ws.sessionId];
+          ws.state = 'CLOSED';
+          ws.closedReason = parent?.revoked
+            ? 'Parent support session revoked'
+            : !parent?.activeScopes?.includes('GUIDED_SCREEN_SHARE')
+              ? 'GUIDED_SCREEN_SHARE scope no longer active'
+              : 'Parent support session or WebRTC channel expired';
+          ws.updatedAtEpochMs = nowMs;
+          store.persist();
+        }
+
         if (method === 'GET' && !action) {
           const candidates = Object.values(store.state.webrtcIceCandidates || {}).filter((c) => c.webrtcId === webrtcId);
-          return respond(200, { webrtcSession: ws, iceCandidates: candidates, serverTimeEpochMs: nowMs });
+          const freshIce = ws.state === 'CLOSED'
+            ? null
+            : (ws.iceConfig && ws.iceConfig.expiresAtEpochMs > nowMs ? ws.iceConfig : getIceConfig(nowMs, auth.device.deviceId));
+          return respond(200, {
+            webrtcSession: ws,
+            iceConfig: freshIce,
+            iceCandidates: candidates,
+            serverTimeEpochMs: nowMs,
+          });
         }
 
         if (method === 'POST' && action === 'answer') {
-          if (ws.state === 'CLOSED' || nowMs >= ws.expiresAtEpochMs) {
-            return respond(409, { code: 'WEBRTC_CLOSED_OR_EXPIRED', message: 'WebRTC signaling session is closed or expired.', requestId, serverTimeEpochMs: nowMs });
+          if (ws.state === 'CLOSED' || nowMs >= ws.expiresAtEpochMs || !isSupportSessionActiveForWebRtc(ws.sessionId)) {
+            return respond(409, { code: 'WEBRTC_CLOSED_OR_EXPIRED', message: 'WebRTC signaling session is closed, revoked, or expired.', requestId, serverTimeEpochMs: nowMs });
           }
           const answerSdp = String(body.answerSdp || '').trim();
-          if (!answerSdp) return respond(400, { code: 'ANSWER_SDP_REQUIRED', message: 'answerSdp is required.', requestId, serverTimeEpochMs: nowMs });
+          if (!answerSdp || !answerSdp.includes('v=0') || answerSdp.length > 65_536) {
+            return respond(400, { code: 'ANSWER_SDP_REQUIRED', message: 'Valid answerSdp is required.', requestId, serverTimeEpochMs: nowMs });
+          }
           ws.answerSdp = answerSdp;
           ws.state = 'ANSWER_SET';
           ws.updatedAtEpochMs = nowMs;
@@ -1047,15 +1133,28 @@ export function createAdvancedRoutes({
         }
 
         if (method === 'POST' && action === 'ice') {
-          if (ws.state === 'CLOSED' || nowMs >= ws.expiresAtEpochMs) {
-            return respond(409, { code: 'WEBRTC_CLOSED_OR_EXPIRED', message: 'WebRTC signaling session is closed or expired.', requestId, serverTimeEpochMs: nowMs });
+          if (ws.state === 'CLOSED' || nowMs >= ws.expiresAtEpochMs || !isSupportSessionActiveForWebRtc(ws.sessionId)) {
+            return respond(409, { code: 'WEBRTC_CLOSED_OR_EXPIRED', message: 'WebRTC signaling session is closed, revoked, or expired.', requestId, serverTimeEpochMs: nowMs });
+          }
+          const senderRole = String(body.senderRole || 'DEVICE').trim().toUpperCase();
+          if (!['DEVICE', 'OPERATOR', 'VIEWER'].includes(senderRole)) {
+            return respond(400, { code: 'INVALID_SENDER_ROLE', message: 'senderRole must be DEVICE, OPERATOR, or VIEWER.', requestId, serverTimeEpochMs: nowMs });
+          }
+          const candObj = body.candidate;
+          const candLine = typeof candObj === 'object' && candObj !== null ? String(candObj.candidate || '').trim() : '';
+          if (!candLine || candLine.length > 2048) {
+            return respond(400, { code: 'INVALID_ICE_CANDIDATE', message: 'Valid ICE candidate string is required.', requestId, serverTimeEpochMs: nowMs });
           }
           const candidateId = `ice_${nowMs}_${crypto.randomBytes(4).toString('hex')}`;
           const rec = {
             candidateId,
             webrtcId,
-            senderRole: String(body.senderRole || 'DEVICE').toUpperCase(),
-            candidate: body.candidate || {},
+            senderRole,
+            candidate: {
+              sdpMid: String(candObj.sdpMid ?? '0').slice(0, 64),
+              sdpMLineIndex: Number.isFinite(Number(candObj.sdpMLineIndex)) ? Math.max(0, Math.trunc(Number(candObj.sdpMLineIndex))) : 0,
+              candidate: candLine,
+            },
             createdAtEpochMs: nowMs,
           };
           store.state.webrtcIceCandidates[candidateId] = rec;
@@ -1066,7 +1165,7 @@ export function createAdvancedRoutes({
 
         if (method === 'POST' && action === 'close') {
           ws.state = 'CLOSED';
-          ws.closedReason = String(body.reason || 'Closed by owner');
+          ws.closedReason = redactSecrets(String(body.reason || 'Closed by owner'));
           ws.updatedAtEpochMs = nowMs;
           const sess = store.state.sessions[ws.sessionId];
           if (sess) sess.screenShareActive = false;
