@@ -248,7 +248,7 @@ export function generateTurnRestCredentials({
     const expiryEpochSec = Math.floor(nowMs / 1000) + ttlSec;
     expiresAtEpochMs = expiryEpochSec * 1000;
     const username = `${expiryEpochSec}:${String(subject || 'tarms').replace(/:/g, '_')}`;
-    const credential = crypto.createHmac('sha1', turnSharedSecret).update(username).digest('base64');
+    const credential = crypto.createHmac('sha256', turnSharedSecret).update(username).digest('base64');
     iceServers.push({
       urls: turnUrls,
       username,
