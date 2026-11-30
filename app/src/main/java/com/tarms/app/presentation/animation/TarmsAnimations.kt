@@ -795,14 +795,13 @@ fun TarmsStartupAnimation(
 
 /**
  * Full-screen cybersecurity shutdown collapse controller driven by [TARMSAnimationEngine].
- * Defaults to responsive [TARMSAnimationEngine.SHUTDOWN_INTERACTIVE_MS] (850ms) and supports explicit
- * durations (including [TARMSAnimationEngine.SHUTDOWN_DURATION_MS]).
+ * Defaults to [TARMSAnimationEngine.SHUTDOWN_DURATION_MS] (5000ms) and supports explicit durations.
  */
 @Composable
 fun TarmsShutdownAnimation(
     visible: Boolean,
     statusLabel: String = "Shutting down T.A.R.M.S. Control Center…",
-    durationMs: Int = TARMSAnimationEngine.SHUTDOWN_INTERACTIVE_MS,
+    durationMs: Int = TARMSAnimationEngine.SHUTDOWN_DURATION_MS,
     modifier: Modifier = Modifier,
     onShutdownAnimationFinished: () -> Unit = {},
 ) {

@@ -41,9 +41,9 @@ object TARMSAnimationEngine {
     const val STARTUP_EXIT_MS: Int = 240
     const val STAGGER_STEP_MS: Int = 35
     const val MAX_STAGGER_INDEX: Int = 6
-    const val SPLASH_HOLD_MS: Long = 900L
+    const val SPLASH_HOLD_MS: Long = TRANSITION_DURATION_5S_LONG
     const val SPLASH_REVEAL_MS: Int = 520
-    const val SHUTDOWN_INTERACTIVE_MS: Int = 850
+    const val SHUTDOWN_INTERACTIVE_MS: Int = TRANSITION_DURATION_5S_MS
 
     val EaseOut: Easing = FastOutSlowInEasing
 
@@ -85,7 +85,7 @@ object TARMSAnimationEngine {
     )
 
     val SplashProgressAnimationSpec: AnimationSpec<Float> = tween(
-        durationMillis = SPLASH_REVEAL_MS,
+        durationMillis = TRANSITION_DURATION_5S_MS,
         easing = LinearEasing,
     )
 
@@ -137,7 +137,7 @@ object TARMSAnimationEngine {
 
     fun shutdownTransitionSpec(
         reducedMotion: Boolean,
-        durationMs: Int = SHUTDOWN_INTERACTIVE_MS,
+        durationMs: Int = SHUTDOWN_DURATION_MS,
     ): AnimationSpec<Float> = when {
         reducedMotion -> InstantSpec
         durationMs == SHUTDOWN_DURATION_MS -> ShutdownTweenSpec

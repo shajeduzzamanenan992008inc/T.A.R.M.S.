@@ -27,4 +27,6 @@
     <string name="screen_share_channel_desc">Persistent indicator while owner-consented screen sharing is active.</string>
     <string name="screen_share_notif_title">T.A.R.M.S. Guided Screen Share Active</string>
     <string name="action_stop_screen_share">Stop Sharing</string>
+    <string name="footer_subtitle">Remote device management</string>
+    <string name="cd_tarms_footer">T.A.R.M.S. Remote device management footer</string>
 </resources>

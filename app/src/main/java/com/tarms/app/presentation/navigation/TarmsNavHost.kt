@@ -1,13 +1,18 @@
 package com.tarms.app.presentation.navigation
 
 import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.consumeWindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.isImeVisible
+import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.material.icons.Icons
@@ -44,6 +49,8 @@ import com.tarms.app.presentation.animation.TarmsShutdownAnimation
 import com.tarms.app.presentation.animation.rememberReducedMotionEnabled
 import com.tarms.app.presentation.components.TARMSBottomNavigation
 import com.tarms.app.presentation.components.TARMSNavigationRail
+import com.tarms.app.presentation.components.TarmsAnimatedFooter
+import com.tarms.app.presentation.components.TarmsFooterHeight
 import com.tarms.app.presentation.components.TarmsNavDestination
 import com.tarms.app.presentation.screens.about.AboutScreen
 import com.tarms.app.presentation.screens.connection.ConnectionStatusScreen
@@ -164,15 +171,30 @@ fun TarmsNavHost(
         )
     }
 
-    Scaffold(
-        containerColor = MaterialTheme.colorScheme.background,
-        contentWindowInsets = WindowInsets(0, 0, 0, 0),
-        bottomBar = {
-            if (showChrome && !isExpandedLayout && !isImeVisible) {
-                TARMSBottomNavigation(destinations = navDestinations)
-            }
-        },
-    ) { innerPadding ->
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(MaterialTheme.colorScheme.background),
+    ) {
+        Box(
+            modifier = Modifier
+                .weight(1f)
+                .fillMaxWidth()
+                .consumeWindowInsets(WindowInsets.navigationBars)
+                .consumeWindowInsets(PaddingValues(bottom = TarmsFooterHeight)),
+        ) {
+            Scaffold(
+                containerColor = MaterialTheme.colorScheme.background,
+                contentWindowInsets = WindowInsets(0, 0, 0, 0),
+                bottomBar = {
+                    if (showChrome && !isExpandedLayout && !isImeVisible) {
+                        TARMSBottomNavigation(
+                            destinations = navDestinations,
+                            windowInsets = WindowInsets(0, 0, 0, 0),
+                        )
+                    }
+                },
+            ) { innerPadding ->
         Row(
             modifier = Modifier
                 .fillMaxSize()
@@ -324,8 +346,12 @@ fun TarmsNavHost(
         }
     }
 
-    TarmsShutdownAnimation(
-        visible = isShuttingDown,
-        onShutdownAnimationFinished = onExitApp,
-    )
+            TarmsShutdownAnimation(
+                visible = isShuttingDown,
+                onShutdownAnimationFinished = onExitApp,
+            )
+        }
+
+        TarmsAnimatedFooter()
+    }
 }

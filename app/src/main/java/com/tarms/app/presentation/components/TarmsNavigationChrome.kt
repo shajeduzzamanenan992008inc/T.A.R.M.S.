@@ -123,6 +123,7 @@ fun TarmsTopBar(
 fun TARMSBottomNavigation(
     destinations: List<TarmsNavDestination>,
     modifier: Modifier = Modifier,
+    windowInsets: WindowInsets = WindowInsets.navigationBars,
 ) {
     Column(modifier = modifier) {
         HorizontalDivider(
@@ -131,7 +132,7 @@ fun TARMSBottomNavigation(
         )
         NavigationBar(
             containerColor = MaterialTheme.colorScheme.surface,
-            windowInsets = WindowInsets.navigationBars,
+            windowInsets = windowInsets,
         ) {
             destinations.forEach { dest ->
                 NavigationBarItem(

@@ -305,4 +305,17 @@ class DesignSystemAndRedesignRobolectricTest {
         composeRule.waitUntil(timeoutMillis = 8_000L) { shutdownCompleted }
         assertTrue(shutdownCompleted)
     }
+
+    @Test
+    fun `TarmsAnimatedFooter renders persistent T A R M S brand mark and subtitle`() {
+        composeRule.setContent {
+            TarmsTheme(themePreference = ThemePreference.DARK) {
+                com.tarms.app.presentation.components.TarmsAnimatedFooter()
+            }
+        }
+
+        composeRule.onNodeWithTag("tarms_persistent_footer").assertIsDisplayed()
+        composeRule.onNodeWithText("T.A.R.M.S.").assertIsDisplayed()
+        composeRule.onNodeWithText("Remote device management").assertIsDisplayed()
+    }
 }
