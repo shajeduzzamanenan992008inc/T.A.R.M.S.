@@ -95,7 +95,7 @@ class CommandHistoryAndAlertPreferencesRobolectricTest {
                     state = CommandHistoryUiState(
                         commands = listOf(
                             command("cmd_pending", status = "PENDING"),
-                            command("cmd_expired", status = "EXPIRED", expired = true),
+                            command("cmd_expired", status = "EXPIRED", expired = true, summary = "expired summary"),
                         ),
                         total = 12,
                         hasMore = true,

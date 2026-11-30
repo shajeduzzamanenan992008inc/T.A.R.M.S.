@@ -369,6 +369,8 @@ class AdvancedViewModelsTest {
     @Test
     fun `CommandHistoryViewModel paginates, filters, and clears sensitive state while AlertPreferencesViewModel persists toggles`() = runTest(testDispatcher) {
         val repo = FakeAdvancedRepo()
+        // This test owns the exact command history it pages through.
+        repo.commands.clear()
         repeat(30) { index ->
             repo.commands += RemoteCommandItem(
                 commandId = "cmd_hist_$index",
