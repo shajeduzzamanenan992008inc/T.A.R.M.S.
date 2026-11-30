@@ -3,11 +3,10 @@ package com.tarms.app.presentation.screens.telegramsetup
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.tarms.app.core.common.AppResult
-import com.tarms.app.domain.model.TelegramConnectionMode
 import com.tarms.app.domain.model.TelegramConnectionStatus
-import com.tarms.app.domain.repository.SettingsRepository
 import com.tarms.app.domain.repository.TelegramConnectionRepository
 import com.tarms.app.domain.usecase.ConnectTelegramBotUseCase
+import com.tarms.app.domain.usecase.DisconnectTelegramBotUseCase
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
@@ -23,9 +22,8 @@ data class TelegramSetupUiState(
     val chatIdInput: String = "",
     val isTokenVisible: Boolean = false,
     val isConnecting: Boolean = false,
+    val isDisconnecting: Boolean = false,
     val connectionStatus: TelegramConnectionStatus = TelegramConnectionStatus.Disconnected(),
-    val activeMode: TelegramConnectionMode = TelegramConnectionMode.DIRECT_HTTPS,
-    val backendEndpointConfigured: Boolean = false,
     val validationError: String? = null,
     val statusMessage: String? = null,
 )
@@ -33,30 +31,23 @@ data class TelegramSetupUiState(
 @HiltViewModel
 class TelegramSetupViewModel @Inject constructor(
     telegramConnectionRepository: TelegramConnectionRepository,
-    settingsRepository: SettingsRepository,
     private val connectTelegramBotUseCase: ConnectTelegramBotUseCase,
+    private val disconnectTelegramBotUseCase: DisconnectTelegramBotUseCase,
 ) : ViewModel() {
 
     private val formState = MutableStateFlow(FormControls())
 
     val uiState: StateFlow<TelegramSetupUiState> = combine(
         telegramConnectionRepository.connectionState,
-        settingsRepository.settings,
         formState,
-    ) { connState, settings, form ->
-        val hasBackend = settings.backendEndpointUrl.isNotBlank()
+    ) { connState, form ->
         TelegramSetupUiState(
             botTokenInput = form.botToken,
             chatIdInput = form.chatId,
             isTokenVisible = form.isTokenVisible,
             isConnecting = form.isConnecting,
+            isDisconnecting = form.isDisconnecting,
             connectionStatus = connState,
-            activeMode = if (hasBackend) {
-                TelegramConnectionMode.BACKEND_PROXY
-            } else {
-                TelegramConnectionMode.DIRECT_HTTPS
-            },
-            backendEndpointConfigured = hasBackend,
             validationError = form.validationError,
             statusMessage = form.statusMessage,
         )
@@ -81,7 +72,7 @@ class TelegramSetupViewModel @Inject constructor(
     fun connectBot(onConnected: () -> Unit) {
         var snapshot: FormControls? = null
         formState.update { current ->
-            if (current.isConnecting) {
+            if (current.isConnecting || current.isDisconnecting) {
                 current
             } else {
                 snapshot = current
@@ -122,11 +113,53 @@ class TelegramSetupViewModel @Inject constructor(
         }
     }
 
+    fun disconnectBot() {
+        var snapshot: FormControls? = null
+        formState.update { current ->
+            if (current.isConnecting || current.isDisconnecting) {
+                current
+            } else {
+                snapshot = current
+                current.copy(
+                    isDisconnecting = true,
+                    validationError = null,
+                    statusMessage = "Deleting saved Bot Token and Chat ID from this device…",
+                )
+            }
+        }
+        snapshot ?: return
+
+        viewModelScope.launch {
+            try {
+                disconnectTelegramBotUseCase("Disconnected by device owner from Connect screen")
+                formState.update {
+                    it.copy(
+                        botToken = "",
+                        chatId = "",
+                        isTokenVisible = false,
+                        isDisconnecting = false,
+                        validationError = null,
+                        statusMessage = "Disconnected. Saved Bot Token and Chat ID were deleted from this device.",
+                    )
+                }
+            } catch (e: Exception) {
+                formState.update {
+                    it.copy(
+                        isDisconnecting = false,
+                        statusMessage = null,
+                        validationError = "Disconnect failed. Saved credentials may still be on this device; try again.",
+                    )
+                }
+            }
+        }
+    }
+
     private data class FormControls(
         val botToken: String = "",
         val chatId: String = "",
         val isTokenVisible: Boolean = false,
         val isConnecting: Boolean = false,
+        val isDisconnecting: Boolean = false,
         val validationError: String? = null,
         val statusMessage: String? = null,
     )

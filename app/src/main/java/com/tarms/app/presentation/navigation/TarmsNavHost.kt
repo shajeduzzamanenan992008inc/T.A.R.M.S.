@@ -283,9 +283,6 @@ fun TarmsNavHost(
                                                 popUpTo<TarmsRoute.TelegramSetup> { inclusive = true }
                                             }
                                         },
-                                        onOpenBackendSettings = {
-                                            navController.navigate(TarmsRoute.ConnectionStatus)
-                                        },
                                     )
                                 }
 

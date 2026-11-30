@@ -116,7 +116,7 @@ class KeyboardImeLayoutRobolectricTest {
                     onChatIdChanged = { uiState = uiState.copy(chatIdInput = it, validationError = null) },
                     onToggleTokenVisibility = { uiState = uiState.copy(isTokenVisible = !uiState.isTokenVisible) },
                     onConnectClick = { connectClicks++ },
-                    onOpenBackendSettings = {},
+                    onDisconnectClick = {},
                 )
             }
         }
@@ -187,7 +187,7 @@ class KeyboardImeLayoutRobolectricTest {
                     onChatIdChanged = { uiState = uiState.copy(chatIdInput = it) },
                     onToggleTokenVisibility = {},
                     onConnectClick = {},
-                    onOpenBackendSettings = {},
+                    onDisconnectClick = {},
                 )
             }
         }
@@ -215,7 +215,7 @@ class KeyboardImeLayoutRobolectricTest {
                     onChatIdChanged = { uiState = uiState.copy(chatIdInput = it) },
                     onToggleTokenVisibility = {},
                     onConnectClick = { connectClicks++ },
-                    onOpenBackendSettings = {},
+                    onDisconnectClick = {},
                 )
             }
         }
@@ -370,7 +370,7 @@ class KeyboardImeLayoutRobolectricTest {
                                 onChatIdChanged = { uiState = uiState.copy(chatIdInput = it) },
                                 onToggleTokenVisibility = {},
                                 onConnectClick = {},
-                                onOpenBackendSettings = {},
+                                onDisconnectClick = {},
                             )
                         }
                         if (!imeVisible) {
@@ -441,7 +441,7 @@ class KeyboardImeLayoutRobolectricTest {
                                 onChatIdChanged = { uiState = uiState.copy(chatIdInput = it) },
                                 onToggleTokenVisibility = {},
                                 onConnectClick = {},
-                                onOpenBackendSettings = {},
+                                onDisconnectClick = {},
                             )
                         }
                         AnimatedVisibility(visible = showFooter) {
@@ -478,7 +478,7 @@ class KeyboardImeLayoutRobolectricTest {
                         onChatIdChanged = { uiState = uiState.copy(chatIdInput = it) },
                         onToggleTokenVisibility = {},
                         onConnectClick = { connectClicks++ },
-                        onOpenBackendSettings = {},
+                        onDisconnectClick = {},
                     )
                 }
             }

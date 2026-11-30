@@ -3,7 +3,7 @@ package com.tarms.app.presentation.screens.telegramsetup
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.consumeWindowInsets
@@ -12,6 +12,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.ime
+import androidx.compose.foundation.layout.imeNestedScroll
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
@@ -22,9 +23,8 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Badge
-import androidx.compose.material.icons.outlined.CloudSync
 import androidx.compose.material.icons.outlined.Key
-import androidx.compose.material.icons.outlined.Lock
+import androidx.compose.material.icons.outlined.LinkOff
 import androidx.compose.material.icons.outlined.Visibility
 import androidx.compose.material.icons.outlined.VisibilityOff
 import androidx.compose.material3.Icon
@@ -32,10 +32,13 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
-import androidx.compose.ui.Alignment
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusDirection
 import androidx.compose.ui.platform.LocalFocusManager
@@ -57,9 +60,9 @@ import com.tarms.app.presentation.components.EmptyOrErrorStateCard
 import com.tarms.app.presentation.components.HeroBannerCard
 import com.tarms.app.presentation.components.KeyValueRow
 import com.tarms.app.presentation.components.StatusTone
+import com.tarms.app.presentation.components.TARMSAnimatedDialog
 import com.tarms.app.presentation.components.TARMSAppTopBar
 import com.tarms.app.presentation.components.TARMSButton
-import com.tarms.app.presentation.components.TARMSCard
 import com.tarms.app.presentation.components.TARMSErrorState
 import com.tarms.app.presentation.components.TARMSGlassPanel
 import com.tarms.app.presentation.components.TARMSInputField
@@ -70,7 +73,6 @@ import com.tarms.app.presentation.theme.TarmsSpacing
 @Composable
 fun TelegramSetupScreen(
     onConnectedNavigateToDashboard: () -> Unit,
-    onOpenBackendSettings: () -> Unit,
     viewModel: TelegramSetupViewModel = hiltViewModel(),
 ) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
@@ -81,10 +83,11 @@ fun TelegramSetupScreen(
         onChatIdChanged = viewModel::onChatIdChanged,
         onToggleTokenVisibility = viewModel::toggleTokenVisibility,
         onConnectClick = { viewModel.connectBot(onConnectedNavigateToDashboard) },
-        onOpenBackendSettings = onOpenBackendSettings,
+        onDisconnectClick = viewModel::disconnectBot,
     )
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun TelegramSetupContent(
     state: TelegramSetupUiState,
@@ -92,12 +95,14 @@ fun TelegramSetupContent(
     onChatIdChanged: (String) -> Unit,
     onToggleTokenVisibility: () -> Unit,
     onConnectClick: () -> Unit,
-    onOpenBackendSettings: () -> Unit,
+    onDisconnectClick: () -> Unit,
 ) {
     val isConnected = state.connectionStatus is TelegramConnectionStatus.Connected
     val isConnecting = state.isConnecting || state.connectionStatus is TelegramConnectionStatus.Connecting
+    val isBusy = isConnecting || state.isDisconnecting
 
     val (badgeLabel, badgeTone) = when {
+        state.isDisconnecting -> "DISCONNECTING" to StatusTone.WARNING
         isConnecting -> "VERIFYING" to StatusTone.INFO
         isConnected -> "CONNECTED" to StatusTone.SUCCESS
         state.validationError != null || state.connectionStatus is TelegramConnectionStatus.Failed ->
@@ -112,11 +117,52 @@ fun TelegramSetupContent(
         TelegramConnectionStatus.Connecting ->
             "Checking Telegram bot identity (getMe), chat reachability (getChat), and safe delivery…"
         is TelegramConnectionStatus.Disconnected ->
-            "Enter your Telegram Bot Token and Chat ID to verify and establish an encrypted T.A.R.M.S. connection."
+            "Enter your Telegram Bot Token and Chat ID. T.A.R.M.S. verifies them with Telegram over HTTPS and keeps the connection until you disconnect."
     }
 
     val focusManager = LocalFocusManager.current
     val scrollState = rememberScrollState()
+    var showDisconnectDialog by rememberSaveable { mutableStateOf(false) }
+
+    if (showDisconnectDialog) {
+        TARMSAnimatedDialog(
+            onDismissRequest = { showDisconnectDialog = false },
+            title = stringResource(R.string.disconnect_bot_dialog_title),
+            icon = Icons.Outlined.LinkOff,
+            iconTint = MaterialTheme.colorScheme.error,
+            modifier = Modifier.testTag("telegram_disconnect_dialog"),
+            body = {
+                Text(
+                    text = stringResource(R.string.disconnect_bot_dialog_body),
+                    style = MaterialTheme.typography.bodyMedium,
+                )
+                Text(
+                    text = stringResource(R.string.disconnect_bot_botfather_note),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            },
+            confirmButton = {
+                TARMSButton(
+                    label = "Disconnect",
+                    onClick = {
+                        showDisconnectDialog = false
+                        onDisconnectClick()
+                    },
+                    style = TarmsButtonStyle.DANGER_FILLED,
+                    testTag = "telegram_disconnect_confirm_button",
+                )
+            },
+            dismissButton = {
+                TextButton(
+                    onClick = { showDisconnectDialog = false },
+                    modifier = Modifier.testTag("telegram_disconnect_cancel_button"),
+                ) {
+                    Text("Cancel")
+                }
+            },
+        )
+    }
 
     Scaffold(
         topBar = {
@@ -142,6 +188,7 @@ fun TelegramSetupContent(
                 .padding(padding)
                 .consumeWindowInsets(padding)
                 .imePadding()
+                .imeNestedScroll()
                 .verticalScroll(scrollState)
                 .padding(horizontal = TarmsSpacing.screenHorizontal, vertical = 16.dp),
             verticalArrangement = Arrangement.spacedBy(TarmsSpacing.sectionGap),
@@ -159,14 +206,22 @@ fun TelegramSetupContent(
                     isConnected = isConnected,
                     isConnecting = isConnecting,
                 )
-                KeyValueRow(
-                    key = "Transport Mode",
-                    value = state.activeMode.label,
-                )
-                KeyValueRow(
-                    key = "Local Vault",
-                    value = "Android Keystore AES-256-GCM",
-                )
+                val connected = state.connectionStatus as? TelegramConnectionStatus.Connected
+                if (connected != null) {
+                    KeyValueRow(
+                        key = "Bot Handle",
+                        value = "@${connected.botUsername}",
+                        monospaceValue = true,
+                    )
+                    KeyValueRow(
+                        key = "Verified Chat",
+                        value = "${connected.chatTitle} (${connected.chatIdMasked})",
+                    )
+                    KeyValueRow(
+                        key = "Transport",
+                        value = connected.mode.label,
+                    )
+                }
             }
 
             TARMSGlassPanel(
@@ -177,90 +232,104 @@ fun TelegramSetupContent(
                     iconPainter = painterResource(id = R.drawable.ic_tarms_terminal),
                 )
 
-                TARMSInputField(
-                    value = state.botTokenInput,
-                    onValueChange = onBotTokenChanged,
-                    label = stringResource(R.string.label_telegram_bot_token),
-                    placeholder = stringResource(R.string.placeholder_bot_token),
-                    enabled = !state.isConnecting,
-                    isError = state.validationError != null,
-                    leadingIcon = Icons.Outlined.Key,
-                    visualTransformation = if (state.isTokenVisible) {
-                        VisualTransformation.None
-                    } else {
-                        PasswordVisualTransformation()
-                    },
-                    keyboardOptions = KeyboardOptions(
-                        keyboardType = KeyboardType.Ascii,
-                        autoCorrectEnabled = false,
-                        imeAction = ImeAction.Next,
-                    ),
-                    keyboardActions = KeyboardActions(
-                        onNext = { focusManager.moveFocus(FocusDirection.Down) },
-                    ),
-                    trailingIcon = {
-                        IconButton(
-                            onClick = onToggleTokenVisibility,
-                            modifier = Modifier
-                                .minimumInteractiveComponentSize()
-                                .testTag("telegram_token_visibility_toggle"),
-                        ) {
-                            Icon(
-                                imageVector = if (state.isTokenVisible) {
-                                    Icons.Outlined.VisibilityOff
-                                } else {
-                                    Icons.Outlined.Visibility
-                                },
-                                contentDescription = stringResource(
-                                    if (state.isTokenVisible) {
-                                        R.string.cd_hide_token
+                if (isConnected) {
+                    TARMSButton(
+                        label = if (state.isDisconnecting) "Disconnecting…" else "Disconnect",
+                        onClick = { showDisconnectDialog = true },
+                        style = TarmsButtonStyle.DANGER,
+                        enabled = !isBusy,
+                        isLoading = state.isDisconnecting,
+                        loadingTestTag = "telegram_disconnecting_indicator",
+                        icon = Icons.Outlined.LinkOff,
+                        modifier = Modifier.fillMaxWidth(),
+                        testTag = "telegram_disconnect_button",
+                    )
+                } else {
+                    TARMSInputField(
+                        value = state.botTokenInput,
+                        onValueChange = onBotTokenChanged,
+                        label = stringResource(R.string.label_telegram_bot_token),
+                        placeholder = stringResource(R.string.placeholder_bot_token),
+                        enabled = !isBusy,
+                        isError = state.validationError != null,
+                        leadingIcon = Icons.Outlined.Key,
+                        visualTransformation = if (state.isTokenVisible) {
+                            VisualTransformation.None
+                        } else {
+                            PasswordVisualTransformation()
+                        },
+                        keyboardOptions = KeyboardOptions(
+                            keyboardType = KeyboardType.Ascii,
+                            autoCorrectEnabled = false,
+                            imeAction = ImeAction.Next,
+                        ),
+                        keyboardActions = KeyboardActions(
+                            onNext = { focusManager.moveFocus(FocusDirection.Down) },
+                        ),
+                        trailingIcon = {
+                            IconButton(
+                                onClick = onToggleTokenVisibility,
+                                modifier = Modifier
+                                    .minimumInteractiveComponentSize()
+                                    .testTag("telegram_token_visibility_toggle"),
+                            ) {
+                                Icon(
+                                    imageVector = if (state.isTokenVisible) {
+                                        Icons.Outlined.VisibilityOff
                                     } else {
-                                        R.string.cd_show_token
+                                        Icons.Outlined.Visibility
                                     },
-                                ),
-                            )
-                        }
-                    },
-                    modifier = Modifier.testTag("telegram_bot_token_input"),
-                )
-
-                TARMSInputField(
-                    value = state.chatIdInput,
-                    onValueChange = onChatIdChanged,
-                    label = stringResource(R.string.label_telegram_chat_id),
-                    placeholder = stringResource(R.string.placeholder_chat_id),
-                    enabled = !state.isConnecting,
-                    isError = state.validationError != null,
-                    leadingIcon = Icons.Outlined.Badge,
-                    keyboardOptions = KeyboardOptions(
-                        keyboardType = KeyboardType.Ascii,
-                        autoCorrectEnabled = false,
-                        imeAction = ImeAction.Done,
-                    ),
-                    keyboardActions = KeyboardActions(
-                        onDone = {
-                            focusManager.clearFocus()
-                            if (!state.isConnecting) {
-                                onConnectClick()
+                                    contentDescription = stringResource(
+                                        if (state.isTokenVisible) {
+                                            R.string.cd_hide_token
+                                        } else {
+                                            R.string.cd_show_token
+                                        },
+                                    ),
+                                )
                             }
                         },
-                    ),
-                    modifier = Modifier.testTag("telegram_chat_id_input"),
-                )
+                        modifier = Modifier.testTag("telegram_bot_token_input"),
+                    )
 
-                TARMSButton(
-                    label = if (state.isConnecting) {
-                        "Verifying Connection…"
-                    } else {
-                        stringResource(R.string.action_connect_bot)
-                    },
-                    onClick = onConnectClick,
-                    enabled = !state.isConnecting,
-                    isLoading = state.isConnecting,
-                    loadingTestTag = "telegram_connecting_indicator",
-                    modifier = Modifier.fillMaxWidth(),
-                    testTag = "telegram_connect_button",
-                )
+                    TARMSInputField(
+                        value = state.chatIdInput,
+                        onValueChange = onChatIdChanged,
+                        label = stringResource(R.string.label_telegram_chat_id),
+                        placeholder = stringResource(R.string.placeholder_chat_id),
+                        enabled = !isBusy,
+                        isError = state.validationError != null,
+                        leadingIcon = Icons.Outlined.Badge,
+                        keyboardOptions = KeyboardOptions(
+                            keyboardType = KeyboardType.Ascii,
+                            autoCorrectEnabled = false,
+                            imeAction = ImeAction.Done,
+                        ),
+                        keyboardActions = KeyboardActions(
+                            onDone = {
+                                focusManager.clearFocus()
+                                if (!isBusy) {
+                                    onConnectClick()
+                                }
+                            },
+                        ),
+                        modifier = Modifier.testTag("telegram_chat_id_input"),
+                    )
+
+                    TARMSButton(
+                        label = if (isConnecting) {
+                            "Verifying Connection…"
+                        } else {
+                            stringResource(R.string.action_connect_bot)
+                        },
+                        onClick = onConnectClick,
+                        enabled = !isBusy,
+                        isLoading = isConnecting,
+                        loadingTestTag = "telegram_connecting_indicator",
+                        modifier = Modifier.fillMaxWidth(),
+                        testTag = "telegram_connect_button",
+                    )
+                }
             }
 
             if (state.validationError != null) {
@@ -271,33 +340,9 @@ fun TelegramSetupContent(
                 )
             } else if (state.statusMessage != null) {
                 EmptyOrErrorStateCard(
-                    title = if (state.isConnecting) "Verifying Bot" else "Connection Update",
+                    title = if (isConnecting) "Verifying Bot" else "Connection Update",
                     description = state.statusMessage,
                     modifier = Modifier.testTag("telegram_status_update_card"),
-                )
-            }
-
-            TARMSCard(modifier = Modifier.tarmsStaggeredEntrance(2)) {
-                TARMSSectionHeader(
-                    title = "How Verification & Encryption Work",
-                    icon = Icons.Outlined.Lock,
-                )
-                Text(
-                    text = "T.A.R.M.S. validates your token format, verifies bot identity via Telegram getMe, verifies Chat ID reachability, and runs a safe communication probe over HTTPS. Credentials are saved only after verification succeeds using Android Keystore AES-256-GCM encryption—never in plaintext storage or logs.",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-                TARMSButton(
-                    label = if (state.backendEndpointConfigured) {
-                        "HTTPS Backend Proxy Configured"
-                    } else {
-                        "Configure HTTPS Backend Proxy (Optional)"
-                    },
-                    onClick = onOpenBackendSettings,
-                    style = TarmsButtonStyle.SECONDARY,
-                    icon = Icons.Outlined.CloudSync,
-                    modifier = Modifier.fillMaxWidth(),
-                    testTag = "telegram_open_proxy_settings_button",
                 )
             }
 

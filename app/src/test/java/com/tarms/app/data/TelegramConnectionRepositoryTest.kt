@@ -72,12 +72,14 @@ class TelegramConnectionRepositoryTest {
         var disconnectNotifiedCount = 0
         var backendVerifyCalls = 0
         var directVerifyCalls = 0
+        var totalVerifyCalls = 0
 
         override suspend fun verifyAndTestConnection(
             botToken: String,
             chatId: String,
             backendBaseUrl: String,
         ): AppResult<VerifiedTelegramDetails> {
+            totalVerifyCalls++
             inFlightGate?.await()
             return nextResult
         }
@@ -87,6 +89,7 @@ class TelegramConnectionRepositoryTest {
             chatId: String,
         ): AppResult<VerifiedTelegramDetails> {
             directVerifyCalls++
+            totalVerifyCalls++
             inFlightGate?.await()
             return nextResult
         }
@@ -97,6 +100,7 @@ class TelegramConnectionRepositoryTest {
             chatId: String,
         ): AppResult<VerifiedTelegramDetails> {
             backendVerifyCalls++
+            totalVerifyCalls++
             inFlightGate?.await()
             return nextBackendVerifyResult
         }
@@ -501,5 +505,133 @@ class TelegramConnectionRepositoryTest {
         assertTrue(vault.clearCount >= 1)
         assertFalse(prefs.telegramMetadataFlow.first().isConnected)
         assertTrue(repo.connectionState.first() is TelegramConnectionStatus.Failed)
+    }
+
+    @Test
+    fun `saved credentials never expire without an explicit user disconnect`() = runTest {
+        val (_, prefs) = createPrefs()
+        val vault = FakeVault()
+        val connectTime = 20_000L
+        val token = "7123456789:AAFakeBotTokenExample_9876543210abcd"
+        val auditRepo = DefaultAuditLogRepository(prefs, fixedTime(connectTime))
+        val verifier = FakeVerificationService().apply {
+            nextResult = AppResult.Success(
+                VerifiedTelegramDetails(
+                    botId = 7123456789L,
+                    botUsername = "tarms_permanent_bot",
+                    botDisplayName = "T.A.R.M.S. Permanent",
+                    chatTitle = "Owner Ops",
+                    chatType = "private",
+                    mode = TelegramConnectionMode.DIRECT_HTTPS,
+                ),
+            )
+        }
+        val repo = DefaultTelegramConnectionRepository(
+            prefs = prefs,
+            credentialVault = vault,
+            verificationService = verifier,
+            auditLogRepository = auditRepo,
+            validator = validator,
+            timeProvider = fixedTime(connectTime),
+            okHttpClient = OkHttpClient(),
+        )
+        assertTrue(repo.connect(token, "987654321") is AppResult.Success)
+
+        // 400 days later, with no app-side TTL, re-pairing, or background expiry job
+        val farFuture = connectTime + 400L * 24L * 60L * 60L * 1000L
+        val reopenedRepo = DefaultTelegramConnectionRepository(
+            prefs = prefs,
+            credentialVault = vault,
+            verificationService = verifier,
+            auditLogRepository = auditRepo,
+            validator = validator,
+            timeProvider = fixedTime(farFuture),
+            okHttpClient = OkHttpClient(),
+        )
+        val restored = reopenedRepo.initializeFromStorage()
+        assertTrue(restored is TelegramConnectionStatus.Connected)
+        assertEquals("tarms_permanent_bot", (restored as TelegramConnectionStatus.Connected).botUsername)
+        assertEquals(token, vault.load()?.botToken)
+        assertEquals("987654321", vault.load()?.chatId)
+        assertTrue(prefs.telegramMetadataFlow.first().isConnected)
+
+        // Only an explicit disconnect removes the saved configuration
+        reopenedRepo.disconnect("Owner disconnected")
+        assertNull(vault.load())
+        assertFalse(prefs.telegramMetadataFlow.first().isConnected)
+    }
+
+    @Test
+    fun `simulated device reboot restores connection without network verification and offline re-verify keeps credentials`() = runTest {
+        val (_, prefs) = createPrefs()
+        val vault = FakeVault()
+        val token = "7123456789:AAFakeBotTokenExample_9876543210abcd"
+        val auditRepo = DefaultAuditLogRepository(prefs, fixedTime(21_000L))
+        val verifier = FakeVerificationService().apply {
+            nextResult = AppResult.Success(
+                VerifiedTelegramDetails(
+                    botId = 7123456789L,
+                    botUsername = "tarms_reboot_bot",
+                    botDisplayName = "T.A.R.M.S. Reboot",
+                    chatTitle = "Owner Ops",
+                    chatType = "private",
+                    mode = TelegramConnectionMode.DIRECT_HTTPS,
+                ),
+            )
+        }
+        val beforeReboot = DefaultTelegramConnectionRepository(
+            prefs = prefs,
+            credentialVault = vault,
+            verificationService = verifier,
+            auditLogRepository = auditRepo,
+            validator = validator,
+            timeProvider = fixedTime(21_000L),
+            okHttpClient = OkHttpClient(),
+        )
+        assertTrue(beforeReboot.connect(token, "987654321") is AppResult.Success)
+        val verifyCallsBeforeReboot = verifier.totalVerifyCalls
+        assertEquals(1, verifyCallsBeforeReboot)
+
+        // Process death + device reboot: fresh repository instance, same Keystore vault and DataStore
+        val afterReboot = DefaultTelegramConnectionRepository(
+            prefs = prefs,
+            credentialVault = vault,
+            verificationService = verifier,
+            auditLogRepository = auditRepo,
+            validator = validator,
+            timeProvider = fixedTime(21_500L),
+            okHttpClient = OkHttpClient(),
+        )
+        val restored = afterReboot.initializeFromStorage()
+        assertTrue(restored is TelegramConnectionStatus.Connected)
+        // Restoring the saved configuration must not trigger any network re-verification
+        assertEquals(verifyCallsBeforeReboot, verifier.totalVerifyCalls)
+
+        // Offline re-verification reports a failure but must not delete valid saved credentials
+        verifier.nextResult = AppResult.Failure(
+            code = "NETWORK_VERIFICATION_FAILED",
+            message = "Connection timed out while contacting Telegram verification service.",
+        )
+        val offline = afterReboot.verifyActiveConnection()
+        assertTrue(offline is AppResult.Failure)
+        assertEquals("NETWORK_VERIFICATION_FAILED", (offline as AppResult.Failure).code)
+        assertTrue(afterReboot.connectionState.first() is TelegramConnectionStatus.Failed)
+        assertNotNull(vault.load())
+        assertEquals(token, vault.load()?.botToken)
+        assertTrue(prefs.telegramMetadataFlow.first().isConnected)
+
+        // Once connectivity returns, the stored configuration re-verifies and shows Connected again
+        verifier.nextResult = AppResult.Success(
+            VerifiedTelegramDetails(
+                botId = 7123456789L,
+                botUsername = "tarms_reboot_bot",
+                botDisplayName = "T.A.R.M.S. Reboot",
+                chatTitle = "Owner Ops",
+                chatType = "private",
+                mode = TelegramConnectionMode.DIRECT_HTTPS,
+            ),
+        )
+        assertTrue(afterReboot.verifyActiveConnection() is AppResult.Success)
+        assertTrue(afterReboot.connectionState.first() is TelegramConnectionStatus.Connected)
     }
 }

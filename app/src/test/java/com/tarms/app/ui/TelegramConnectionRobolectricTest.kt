@@ -119,7 +119,7 @@ class TelegramConnectionRobolectricTest {
                             uiState = uiState.copy(validationError = "Enter your Telegram Bot Token and Chat ID to connect.")
                         }
                     },
-                    onOpenBackendSettings = {},
+                    onDisconnectClick = {},
                 )
             }
         }
@@ -255,7 +255,7 @@ class TelegramConnectionRobolectricTest {
                     onChatIdChanged = {},
                     onToggleTokenVisibility = {},
                     onConnectClick = {},
-                    onOpenBackendSettings = {},
+                    onDisconnectClick = {},
                 )
             }
         }
@@ -263,7 +263,9 @@ class TelegramConnectionRobolectricTest {
         composeRule.onNodeWithTag("telegram_bot_token_input").performScrollTo().assertIsDisplayed()
         composeRule.onNodeWithTag("telegram_chat_id_input").performScrollTo().assertIsDisplayed()
         composeRule.onNodeWithTag("telegram_connect_button").performScrollTo().assertIsDisplayed()
-        composeRule.onNodeWithTag("telegram_open_proxy_settings_button").performScrollTo().assertIsDisplayed()
+        // No pairing/activation/expiration controls or optional proxy setup steps on the connect screen
+        composeRule.onNodeWithText("How Verification & Encryption Work").assertDoesNotExist()
+        composeRule.onNodeWithTag("telegram_open_proxy_settings_button").assertDoesNotExist()
     }
 
     @Test
@@ -293,20 +295,28 @@ class TelegramConnectionRobolectricTest {
                     flow.value = TelegramConnectionStatus.Disconnected(reason)
                 }
             }
-            val settingsRepo = object : com.tarms.app.domain.repository.SettingsRepository {
-                override val settings: Flow<AppSettings> = MutableStateFlow(AppSettings())
-                override suspend fun setThemePreference(preference: ThemePreference) {}
-                override suspend fun setSessionTimeoutMinutes(minutes: Int) {}
-                override suspend fun setTelemetryOptIn(enabled: Boolean) {}
-                override suspend fun setOnboardingCompleted(completed: Boolean) {}
-                override suspend fun setBackendEndpointUrl(url: String) = AppResult.Success(url)
+            val pairingRepo = object : com.tarms.app.domain.repository.PairingRepository {
+                override val pairingState: Flow<com.tarms.app.domain.model.PairingState> =
+                    MutableStateFlow(com.tarms.app.domain.model.PairingState.Unpaired)
+                override val remoteSessionState: Flow<com.tarms.app.domain.model.RemoteSessionState> =
+                    MutableStateFlow(com.tarms.app.domain.model.RemoteSessionState())
+                override suspend fun savePairingState(state: com.tarms.app.domain.model.PairingState) {}
+                override suspend fun verifyWithBackend(code: String, operatorHint: String) =
+                    AppResult.Failure("NA", "NA")
+                override suspend fun revokePairing(reason: String) {}
+                override suspend fun startSupportSession(scopes: Set<com.tarms.app.domain.model.ManagedScope>) =
+                    AppResult.Failure("NA", "NA")
+                override suspend fun stopSupportSession(reason: String) {}
             }
             val vm = com.tarms.app.presentation.screens.telegramsetup.TelegramSetupViewModel(
                 telegramConnectionRepository = repo,
-                settingsRepository = settingsRepo,
                 connectTelegramBotUseCase = com.tarms.app.domain.usecase.ConnectTelegramBotUseCase(
                     com.tarms.app.security.validation.SecurityValidator(),
                     repo,
+                ),
+                disconnectTelegramBotUseCase = com.tarms.app.domain.usecase.DisconnectTelegramBotUseCase(
+                    repo,
+                    pairingRepo,
                 ),
             )
             val collectJob = backgroundScope.launch { vm.uiState.collect { } }
@@ -441,6 +451,147 @@ class TelegramConnectionRobolectricTest {
             assertEquals(1, stoppedSessions)
             assertEquals(1, disconnectCalls)
             assertEquals(1, onDisconnectedCalls)
+        } finally {
+            Dispatchers.resetMain()
+        }
+    }
+
+    @Test
+    fun `connected TelegramSetupContent shows Disconnect only behind confirmation and hides credential inputs`() {
+        var uiState by mutableStateOf(
+            TelegramSetupUiState(
+                connectionStatus = TelegramConnectionStatus.Connected(
+                    botId = 7123456789L,
+                    botUsername = "tarms_guard_bot",
+                    botDisplayName = "TARMS Guard",
+                    chatIdMasked = "987••••21",
+                    chatTitle = "Owner Chat",
+                    chatType = "private",
+                    mode = TelegramConnectionMode.DIRECT_HTTPS,
+                    verifiedAtEpochMs = 1_700_000_000_000L,
+                ),
+            ),
+        )
+        var disconnectClicks = 0
+
+        composeRule.setContent {
+            TarmsTheme(themePreference = ThemePreference.DARK) {
+                TelegramSetupContent(
+                    state = uiState,
+                    onBotTokenChanged = {},
+                    onChatIdChanged = {},
+                    onToggleTokenVisibility = {},
+                    onConnectClick = {},
+                    onDisconnectClick = { disconnectClicks++ },
+                )
+            }
+        }
+
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText("CONNECTED").assertIsDisplayed()
+        composeRule.onNodeWithText("@tarms_guard_bot").performScrollTo().assertIsDisplayed()
+        // Credentials are already saved: only the Disconnect action remains
+        composeRule.onNodeWithTag("telegram_bot_token_input").assertDoesNotExist()
+        composeRule.onNodeWithTag("telegram_chat_id_input").assertDoesNotExist()
+        composeRule.onNodeWithTag("telegram_connect_button").assertDoesNotExist()
+        composeRule.onNodeWithTag("telegram_disconnect_button").performScrollTo().assertIsDisplayed()
+
+        // Disconnect requires explicit confirmation
+        composeRule.onNodeWithTag("telegram_disconnect_button").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("telegram_disconnect_dialog").assertExists()
+        composeRule.onNodeWithTag("telegram_disconnect_cancel_button").performClick()
+        composeRule.waitForIdle()
+        assertEquals(0, disconnectClicks)
+
+        composeRule.onNodeWithTag("telegram_disconnect_button").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("telegram_disconnect_confirm_button").performClick()
+        composeRule.waitForIdle()
+        assertEquals(1, disconnectClicks)
+
+        // After disconnect the screen returns to the credential form
+        uiState = uiState.copy(connectionStatus = TelegramConnectionStatus.Disconnected("Disconnected by device owner"))
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("telegram_bot_token_input").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithTag("telegram_connect_button").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithTag("telegram_disconnect_button").assertDoesNotExist()
+    }
+
+    @Test
+    fun `TelegramSetupViewModel disconnect stops support session, wipes credentials, and blocks the gateway`() = runTest {
+        val testDispatcher = StandardTestDispatcher(testScheduler)
+        Dispatchers.setMain(testDispatcher)
+        try {
+            var repoDisconnectCalls = 0
+            var stoppedSessions = 0
+            var lastReason = ""
+            val repo = object : TelegramConnectionRepository {
+                private val flow = MutableStateFlow<TelegramConnectionStatus>(
+                    TelegramConnectionStatus.Connected(
+                        botId = 7123456789L,
+                        botUsername = "tarms_ops_bot",
+                        botDisplayName = "TARMS Ops",
+                        chatIdMasked = "987••••21",
+                        chatTitle = "Owner",
+                        chatType = "private",
+                        mode = TelegramConnectionMode.DIRECT_HTTPS,
+                        verifiedAtEpochMs = 2_000L,
+                    ),
+                )
+                override val connectionState: Flow<TelegramConnectionStatus> = flow
+                override suspend fun initializeFromStorage() = flow.value
+                override suspend fun connect(rawBotToken: String, rawChatId: String) =
+                    AppResult.Failure("NA", "NA")
+                override suspend fun verifyActiveConnection(): AppResult<TelegramConnectionStatus.Connected> =
+                    AppResult.Failure("NA", "NA")
+                override suspend fun disconnect(reason: String) {
+                    repoDisconnectCalls++
+                    lastReason = reason
+                    flow.value = TelegramConnectionStatus.Disconnected(reason)
+                }
+            }
+            val pairingRepo = object : com.tarms.app.domain.repository.PairingRepository {
+                override val pairingState: Flow<com.tarms.app.domain.model.PairingState> =
+                    MutableStateFlow(com.tarms.app.domain.model.PairingState.Unpaired)
+                override val remoteSessionState: Flow<com.tarms.app.domain.model.RemoteSessionState> =
+                    MutableStateFlow(com.tarms.app.domain.model.RemoteSessionState())
+                override suspend fun savePairingState(state: com.tarms.app.domain.model.PairingState) {}
+                override suspend fun verifyWithBackend(code: String, operatorHint: String) =
+                    AppResult.Failure("NA", "NA")
+                override suspend fun revokePairing(reason: String) {}
+                override suspend fun startSupportSession(scopes: Set<com.tarms.app.domain.model.ManagedScope>) =
+                    AppResult.Failure("NA", "NA")
+                override suspend fun stopSupportSession(reason: String) {
+                    stoppedSessions++
+                }
+            }
+            val vm = com.tarms.app.presentation.screens.telegramsetup.TelegramSetupViewModel(
+                telegramConnectionRepository = repo,
+                connectTelegramBotUseCase = com.tarms.app.domain.usecase.ConnectTelegramBotUseCase(
+                    com.tarms.app.security.validation.SecurityValidator(),
+                    repo,
+                ),
+                disconnectTelegramBotUseCase = com.tarms.app.domain.usecase.DisconnectTelegramBotUseCase(
+                    repo,
+                    pairingRepo,
+                ),
+            )
+            val collectJob = backgroundScope.launch { vm.uiState.collect { } }
+            advanceUntilIdle()
+            assertTrue(vm.uiState.value.connectionStatus is TelegramConnectionStatus.Connected)
+
+            vm.disconnectBot()
+            advanceUntilIdle()
+
+            assertEquals(1, repoDisconnectCalls)
+            assertEquals(1, stoppedSessions)
+            assertTrue(lastReason.isNotBlank())
+            assertTrue(vm.uiState.value.connectionStatus is TelegramConnectionStatus.Disconnected)
+            assertFalse(vm.uiState.value.isDisconnecting)
+            assertEquals("", vm.uiState.value.botTokenInput)
+            assertEquals("", vm.uiState.value.chatIdInput)
+            collectJob.cancel()
         } finally {
             Dispatchers.resetMain()
         }

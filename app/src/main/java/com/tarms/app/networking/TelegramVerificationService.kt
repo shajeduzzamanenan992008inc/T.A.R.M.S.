@@ -13,6 +13,7 @@ import com.tarms.app.networking.dto.SendChatActionRequestDto
 import com.tarms.app.networking.dto.TelegramApiResponse
 import com.tarms.app.security.validation.SecurityValidator
 import com.tarms.app.security.validation.ValidationResult
+import kotlinx.coroutines.delay
 import kotlinx.serialization.json.Json
 import retrofit2.Response
 import java.io.IOException
@@ -65,6 +66,12 @@ class DefaultTelegramVerificationService @Inject constructor(
 ) : TelegramVerificationService {
 
     internal var telegramApiBaseUrl: String = TELEGRAM_API_BASE_URL
+
+    /** Additional attempts made when a verification fails for a transient transport reason. */
+    internal var maxTransientRetries: Int = 1
+
+    /** Base backoff between transient retries; grows linearly per attempt. */
+    internal var transientRetryDelayMs: Long = 400L
 
     override suspend fun verifyAndTestConnection(
         botToken: String,
@@ -146,6 +153,14 @@ class DefaultTelegramVerificationService @Inject constructor(
         backendBaseUrl: String,
         botToken: String,
         chatId: String,
+    ): AppResult<VerifiedTelegramDetails> = retryTransientFailures {
+        attemptBackendProxy(backendBaseUrl, botToken, chatId)
+    }
+
+    private suspend fun attemptBackendProxy(
+        backendBaseUrl: String,
+        botToken: String,
+        chatId: String,
     ): AppResult<VerifiedTelegramDetails> {
         val check = validator.validateHttpsEndpoint(backendBaseUrl)
         if (check is ValidationResult.Invalid) {
@@ -221,6 +236,13 @@ class DefaultTelegramVerificationService @Inject constructor(
     private suspend fun verifyViaDirectHttps(
         botToken: String,
         chatId: String,
+    ): AppResult<VerifiedTelegramDetails> = retryTransientFailures {
+        attemptDirectHttps(botToken, chatId)
+    }
+
+    private suspend fun attemptDirectHttps(
+        botToken: String,
+        chatId: String,
     ): AppResult<VerifiedTelegramDetails> {
         val base = telegramApiBaseUrl.trimEnd('/')
         return try {
@@ -237,7 +259,7 @@ class DefaultTelegramVerificationService @Inject constructor(
                 } else {
                     val detail = extractTelegramErrorDescription(meResponse, meBody?.description)
                     AppResult.Failure(
-                        code = "TELEGRAM_GETME_FAILED",
+                        code = if (code >= 500) SERVER_ERROR_CODE else "TELEGRAM_GETME_FAILED",
                         message = detail.ifBlank {
                             "Failed to verify bot with Telegram getMe (HTTP $code)."
                         },
@@ -345,13 +367,36 @@ class DefaultTelegramVerificationService @Inject constructor(
             )
         }
         return AppResult.Failure(
-            code = "NETWORK_VERIFICATION_FAILED",
+            code = NETWORK_FAILURE_CODE,
             message = safeMessage,
             cause = e,
         )
     }
 
+    /**
+     * Retries only transient transport failures (timeouts, DNS, dropped connections).
+     * Telegram rejections (invalid token, inaccessible chat, HTTP 4xx) are never retried and
+     * are reported to the user immediately.
+     */
+    private suspend fun retryTransientFailures(
+        block: suspend () -> AppResult<VerifiedTelegramDetails>,
+    ): AppResult<VerifiedTelegramDetails> {
+        var attempt = 0
+        var result = block()
+        while (attempt < maxTransientRetries) {
+            val failure = result as? AppResult.Failure ?: break
+            if (failure.code !in TRANSIENT_FAILURE_CODES) break
+            attempt++
+            delay(transientRetryDelayMs * attempt)
+            result = block()
+        }
+        return result
+    }
+
     private companion object {
         const val TELEGRAM_API_BASE_URL = "https://api.telegram.org"
+        const val NETWORK_FAILURE_CODE = "NETWORK_VERIFICATION_FAILED"
+        const val SERVER_ERROR_CODE = "TELEGRAM_SERVER_ERROR"
+        val TRANSIENT_FAILURE_CODES = setOf(NETWORK_FAILURE_CODE, SERVER_ERROR_CODE)
     }
 }

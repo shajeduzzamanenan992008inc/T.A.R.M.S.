@@ -229,7 +229,7 @@ class DesignSystemAndRedesignRobolectricTest {
                         onChatIdChanged = {},
                         onToggleTokenVisibility = {},
                         onConnectClick = {},
-                        onOpenBackendSettings = {},
+                        onDisconnectClick = {},
                     )
                 }
             }

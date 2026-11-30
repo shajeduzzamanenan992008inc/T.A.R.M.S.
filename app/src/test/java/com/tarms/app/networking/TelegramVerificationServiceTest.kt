@@ -111,6 +111,79 @@ class TelegramVerificationServiceTest {
         val failure = result as AppResult.Failure
         assertEquals("TOKEN_REVOKED_OR_INVALID", failure.code)
         assertFalse(failure.message.contains(token))
+        // A rejected token is a permanent failure: no retry is attempted
+        assertEquals(1, server.requestCount)
+    }
+
+    @Test
+    fun `transient Telegram server error is retried once and recovers when the API returns healthy`() = runTest {
+        val token = "7123456789:AAFakeBotTokenExample_9876543210abcd"
+        val chatId = "987654321"
+        service.maxTransientRetries = 1
+
+        // First attempt: Telegram is temporarily unavailable
+        server.enqueue(
+            MockResponse().setResponseCode(503).setBody("""{"ok":false,"description":"Service Unavailable"}"""),
+        )
+        // Retry: full successful verification sequence
+        server.enqueue(
+            MockResponse().setResponseCode(200).setBody(
+                """{"ok":true,"result":{"id":7123456789,"is_bot":true,"first_name":"TARMS Guard","username":"tarms_guard_bot"}}""",
+            ),
+        )
+        server.enqueue(
+            MockResponse().setResponseCode(200).setBody(
+                """{"ok":true,"result":{"id":987654321,"type":"private","first_name":"Owner"}}""",
+            ),
+        )
+        server.enqueue(
+            MockResponse().setResponseCode(200).setBody("""{"ok":true,"result":true}"""),
+        )
+
+        val result = service.verifyAndTestConnection(token, chatId, backendBaseUrl = "")
+        assertTrue(result is AppResult.Success)
+        assertEquals("tarms_guard_bot", (result as AppResult.Success).data.botUsername)
+        assertEquals(4, server.requestCount)
+    }
+
+    @Test
+    fun `persistent transient failure is bounded and never fabricates a connected result`() = runTest {
+        val token = "7123456789:AAFakeBotTokenExample_9876543210abcd"
+        service.maxTransientRetries = 1
+
+        // Both the initial attempt and the single retry fail with 5xx
+        server.enqueue(
+            MockResponse().setResponseCode(500).setBody("""{"ok":false,"description":"Internal Server Error"}"""),
+        )
+        server.enqueue(
+            MockResponse().setResponseCode(502).setBody("""{"ok":false,"description":"Bad Gateway"}"""),
+        )
+        // A third successful response is intentionally left unused to prove retries are bounded
+        server.enqueue(
+            MockResponse().setResponseCode(200).setBody(
+                """{"ok":true,"result":{"id":7123456789,"is_bot":true,"first_name":"TARMS Guard","username":"tarms_guard_bot"}}""",
+            ),
+        )
+
+        val result = service.verifyAndTestConnection(token, "987654321", backendBaseUrl = "")
+        assertTrue(result is AppResult.Failure)
+        assertEquals("TELEGRAM_SERVER_ERROR", (result as AppResult.Failure).code)
+        assertFalse(result.message.contains(token))
+        assertEquals(2, server.requestCount)
+    }
+
+    @Test
+    fun `network timeout reports a redacted failure instead of success`() = runTest {
+        val token = "7123456789:AAFakeBotTokenExample_9876543210abcd"
+        service.maxTransientRetries = 0
+        server.enqueue(MockResponse().setSocketPolicy(okhttp3.mockwebserver.SocketPolicy.NO_RESPONSE))
+
+        val result = service.verifyAndTestConnection(token, "987654321", backendBaseUrl = "")
+        assertTrue(result is AppResult.Failure)
+        val failure = result as AppResult.Failure
+        assertEquals("NETWORK_VERIFICATION_FAILED", failure.code)
+        assertFalse(failure.message.contains(token))
+        assertFalse(failure.message.contains("AAFakeBotTokenExample"))
     }
 
     @Test

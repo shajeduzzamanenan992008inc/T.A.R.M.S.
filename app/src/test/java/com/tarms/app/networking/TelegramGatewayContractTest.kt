@@ -247,4 +247,60 @@ class TelegramGatewayContractTest {
         assertFalse(auditText.contains("sess_tok_gw_secret"))
         assertFalse(auditText.contains("ABCDEFGHIJKLMNOPQRSTUVWXYZ"))
     }
+
+    @Test
+    fun `disconnecting the telegram configuration blocks every gateway command until reconnect`() = runTest {
+        val (prefs, _, gateway) = createGateway("gateway_after_disconnect")
+        val now = fixedClock.nowEpochMs()
+        prefs.saveConsent(
+            ConsentRecord(isAccepted = true, allowDiagnosticsSharing = true, allowSessionNotifications = true, acceptedAtEpochMs = now),
+        )
+        prefs.savePairingState(
+            PairingState.Paired(
+                sessionId = "sess_gw_1",
+                operatorLabel = "Enan",
+                pairedAtEpochMs = now,
+                expiresAtEpochMs = now + 300_000L,
+                grantedScopes = setOf(ManagedScope.DIAGNOSTICS_READ_ONLY),
+                deviceId = fixedIdentity.deviceId,
+            ),
+        )
+        prefs.saveRemoteSessionState(
+            RemoteSessionState(
+                isActive = true,
+                sessionId = "sess_gw_1",
+                deviceId = fixedIdentity.deviceId,
+                expiresAtEpochMs = now + 300_000L,
+                isAuthorizedByServer = true,
+                activeScopes = setOf(ManagedScope.DIAGNOSTICS_READ_ONLY),
+            ),
+        )
+        prefs.saveTelegramMetadata(
+            TelegramConnectionMetadata(isConnected = true, botId = 1234L, botUsername = "tarms_bot", mode = TelegramConnectionMode.BACKEND_PROXY),
+        )
+
+        val command = TelegramGatewayCommand(
+            requestId = "cmd-after-disconnect",
+            deviceId = fixedIdentity.deviceId,
+            sessionId = "sess_gw_1",
+            action = "DIAGNOSTICS_SNAPSHOT",
+            requestedBy = "Enan",
+            serverAuthorized = true,
+            issuedAtEpochMs = now,
+            expiresAtEpochMs = now + 60_000L,
+        )
+        assertTrue(gateway.authorizeGatewayCommand(command) is AppResult.Success)
+
+        // Explicit disconnect wipes the Telegram metadata and Keystore credentials
+        prefs.clearTelegramMetadata()
+        assertFalse(prefs.telegramMetadataFlow.first().isConnected)
+
+        val blocked = gateway.authorizeGatewayCommand(command)
+        assertTrue(blocked is AppResult.Failure)
+        assertEquals("TELEGRAM_NOT_CONNECTED", (blocked as AppResult.Failure).code)
+
+        // Even a later authorized command is refused while the configuration stays disconnected
+        val later = gateway.authorizeGatewayCommand(command.copy(requestId = "cmd-after-disconnect-2"))
+        assertEquals("TELEGRAM_NOT_CONNECTED", (later as AppResult.Failure).code)
+    }
 }
