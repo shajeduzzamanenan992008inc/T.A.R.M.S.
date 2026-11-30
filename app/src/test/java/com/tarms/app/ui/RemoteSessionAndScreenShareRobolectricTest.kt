@@ -22,6 +22,7 @@ import com.tarms.app.domain.model.ManagedScope
 import com.tarms.app.domain.model.PairingState
 import com.tarms.app.domain.model.RemoteSessionState
 import com.tarms.app.domain.model.ThemePreference
+import com.tarms.app.domain.model.UninstallOutcome
 import com.tarms.app.domain.repository.AuditLogRepository
 import com.tarms.app.domain.repository.ConsentRepository
 import com.tarms.app.domain.repository.PairingRepository
@@ -289,5 +290,54 @@ class RemoteSessionAndScreenShareRobolectricTest {
         assertEquals(1, vm.uiState.value.allEntriesCount)
         assertEquals(AuditSeverity.SECURITY_ALERT, vm.uiState.value.visibleEntries.first().severity)
         job.cancel()
+    }
+
+    @Test
+    fun `RemoteSessionViewModel recovers cleanly and reports REJECTED_INVALID when uninstall launcher fails`() = runTest(testDispatcher) {
+        val reportedOutcomes = mutableListOf<Pair<String, UninstallOutcome>>()
+        val pairingRepo = object : PairingRepository {
+            override val pairingState: Flow<PairingState> = MutableStateFlow(PairingState.Unpaired)
+            override val remoteSessionState: Flow<RemoteSessionState> = MutableStateFlow(RemoteSessionState())
+            override suspend fun savePairingState(state: PairingState) {}
+            override suspend fun verifyWithBackend(code: String, operatorHint: String) = AppResult.Failure("NA", "NA")
+            override suspend fun revokePairing(reason: String) {}
+            override suspend fun startSupportSession(scopes: Set<ManagedScope>) = AppResult.Failure("NA", "NA")
+            override suspend fun stopSupportSession(reason: String) {}
+            override suspend fun reportUninstallOutcome(
+                requestId: String,
+                outcome: UninstallOutcome,
+                detail: String,
+            ): AppResult<Unit> {
+                reportedOutcomes += requestId to outcome
+                return AppResult.Success(Unit)
+            }
+        }
+        val viewModel = RemoteSessionViewModel(
+            consentRepository = object : ConsentRepository {
+                override val consentRecord: Flow<ConsentRecord> = MutableStateFlow(ConsentRecord(isAccepted = true))
+                override suspend fun acceptConsent(allowDiagnostics: Boolean, allowSessionNotifications: Boolean) {}
+                override suspend fun updateDiagnosticsOptIn(enabled: Boolean) {}
+                override suspend fun updateSessionNotificationsOptIn(enabled: Boolean) {}
+                override suspend fun revokeAllConsent() {}
+            },
+            pairingRepository = pairingRepo,
+            revokeSessionUseCase = RevokeSessionUseCase(pairingRepo),
+            screenShareController = NoOpScreenShareController(),
+            securityValidator = SecurityValidator(),
+            timeProvider = object : TimeProvider {
+                override fun nowEpochMs(): Long = 40_000_000L
+            },
+        )
+        val job = launch { viewModel.uiState.collect() }
+        runCurrent()
+
+        viewModel.onSystemUninstallLaunchFailed("uninst_err_1", "No Activity found to handle Intent")
+        runCurrent()
+
+        assertTrue(viewModel.uiState.value.isErrorFeedback)
+        assertTrue(viewModel.uiState.value.feedbackMessage.orEmpty().contains("remains installed"))
+        assertEquals(listOf("uninst_err_1" to UninstallOutcome.REJECTED_INVALID), reportedOutcomes)
+        job.cancel()
+        runCurrent()
     }
 }

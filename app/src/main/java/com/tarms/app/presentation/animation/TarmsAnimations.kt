@@ -48,6 +48,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -805,15 +806,20 @@ fun TarmsShutdownAnimation(
     durationMs: Int = TARMSAnimationEngine.SHUTDOWN_INTERACTIVE_MS,
     modifier: Modifier = Modifier,
     onShutdownAnimationFinished: () -> Unit = {},
+    externalProgress: Float? = null,
 ) {
     val reducedMotion = rememberReducedMotionEnabled()
+    val currentOnFinished by rememberUpdatedState(onShutdownAnimationFinished)
+    val isExternallyDriven = externalProgress != null
     val collapseProgress = remember { Animatable(1f) }
 
-    LaunchedEffect(visible, reducedMotion, durationMs) {
+    LaunchedEffect(visible, reducedMotion, durationMs, isExternallyDriven) {
         if (visible) {
-            if (reducedMotion) {
+            if (isExternallyDriven) {
+                collapseProgress.snapTo(1f - (externalProgress ?: 0f).coerceIn(0f, 1f))
+            } else if (reducedMotion) {
                 collapseProgress.snapTo(0f)
-                onShutdownAnimationFinished()
+                currentOnFinished()
             } else {
                 collapseProgress.snapTo(1f)
                 collapseProgress.animateTo(
@@ -823,26 +829,27 @@ fun TarmsShutdownAnimation(
                         durationMs = durationMs,
                     ),
                 )
-                onShutdownAnimationFinished()
+                currentOnFinished()
             }
         } else {
             collapseProgress.snapTo(1f)
         }
     }
 
-    val elapsedFraction by remember {
-        derivedStateOf { (1f - collapseProgress.value).coerceIn(0f, 1f) }
-    }
-    val dynamicStageLabel by remember(statusLabel) {
-        derivedStateOf {
-            when {
-                elapsedFraction < 0.28f -> "Securing Keystore Enclave…"
-                elapsedFraction < 0.62f -> "Closing Encrypted TLS Channels…"
-                elapsedFraction < 0.90f -> "Clearing Ephemeral Buffers…"
-                else -> statusLabel
-            }
+    LaunchedEffect(visible, externalProgress) {
+        if (visible && externalProgress != null) {
+            collapseProgress.snapTo(1f - externalProgress.coerceIn(0f, 1f))
         }
     }
+
+    val standaloneElapsedFraction by remember {
+        derivedStateOf { (1f - collapseProgress.value).coerceIn(0f, 1f) }
+    }
+    val elapsedFraction = externalProgress?.coerceIn(0f, 1f) ?: standaloneElapsedFraction
+    val dynamicStageLabel = TARMSAnimationEngine.shutdownStageLabel(
+        elapsedFraction = elapsedFraction,
+        finalLabel = statusLabel,
+    )
 
     AnimatedVisibility(
         visible = visible,

@@ -13,6 +13,9 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.datastore.preferences.core.PreferenceDataStoreFactory
+import androidx.lifecycle.ViewModel
+import androidx.lifecycle.ViewModelProvider
+import androidx.lifecycle.ViewModelStore
 import androidx.test.core.app.ApplicationProvider
 import com.tarms.app.BuildConfig
 import com.tarms.app.core.common.AppResult
@@ -60,8 +63,8 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.StandardTestDispatcher
-import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.resetMain
+import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.test.setMain
 import kotlinx.serialization.json.Json
@@ -369,8 +372,8 @@ class OwnerUninstallSecurityTest {
                 chain.proceed(req.newBuilder().url(newUrl).build())
             }
             val client = OkHttpClient.Builder()
-                .connectTimeout(1, TimeUnit.SECONDS)
-                .readTimeout(1, TimeUnit.SECONDS)
+                .connectTimeout(5, TimeUnit.SECONDS)
+                .readTimeout(5, TimeUnit.SECONDS)
                 .addInterceptor(redirectToMock)
                 .build()
             val api = Retrofit.Builder()
@@ -476,45 +479,70 @@ class OwnerUninstallSecurityTest {
             assertNotNull(storedPending)
             assertEquals("uninst_live_1", storedPending!!.requestId)
 
-            val vm = RemoteSessionViewModel(
-                consentRepository = consentRepo,
-                pairingRepository = pairingRepo,
-                revokeSessionUseCase = RevokeSessionUseCase(pairingRepo),
-                screenShareController = screenShareController,
-                securityValidator = validator,
-                timeProvider = clock,
-            )
+            val vmStore = ViewModelStore()
+            val vm = ViewModelProvider(
+                vmStore,
+                object : ViewModelProvider.Factory {
+                    @Suppress("UNCHECKED_CAST")
+                    override fun <T : ViewModel> create(modelClass: Class<T>): T = RemoteSessionViewModel(
+                        consentRepository = consentRepo,
+                        pairingRepository = pairingRepo,
+                        revokeSessionUseCase = RevokeSessionUseCase(pairingRepo),
+                        screenShareController = screenShareController,
+                        securityValidator = validator,
+                        timeProvider = clock,
+                    ) as T
+                },
+            )[RemoteSessionViewModel::class.java]
             val collectJob = backgroundScope.launch { vm.uiState.collect {} }
-            advanceUntilIdle()
+            try {
+                runCurrent()
 
-            // 2. Launching system uninstall reports honest UNINSTALL_REQUESTED_UNCONFIRMED state first
-            server.enqueue(
-                MockResponse().setResponseCode(200).setBody(
-                    """{"accepted":true,"requestId":"uninst_live_1","outcome":"UNINSTALL_REQUESTED_UNCONFIRMED"}""",
-                ),
-            )
-            vm.prepareSystemUninstallLaunch("uninst_live_1")
-            advanceUntilIdle()
-            assertTrue(vm.uiState.value.feedbackMessage!!.contains("Uninstall requested — final status unconfirmed"))
+                // 2. Launching system uninstall reports honest UNINSTALL_REQUESTED_UNCONFIRMED state first
+                server.enqueue(
+                    MockResponse().setResponseCode(200).setBody(
+                        """{"accepted":true,"requestId":"uninst_live_1","outcome":"UNINSTALL_REQUESTED_UNCONFIRMED"}""",
+                    ),
+                )
+                vm.prepareSystemUninstallLaunch("uninst_live_1")
+                val step2Deadline = System.currentTimeMillis() + 5_000L
+                while (server.requestCount < 2 && System.currentTimeMillis() < step2Deadline) {
+                    runCurrent()
+                    Thread.sleep(10L)
+                }
+                runCurrent()
+                assertTrue(vm.uiState.value.feedbackMessage!!.contains("Uninstall requested — final status unconfirmed"))
 
-            // 3. System dialog returns (user pressed Cancel) -> app reports CANCELLED_BY_USER and stays installed
-            server.enqueue(
-                MockResponse().setResponseCode(200).setBody(
-                    """{"accepted":true,"requestId":"uninst_live_1","outcome":"CANCELLED_BY_USER"}""",
-                ),
-            )
-            vm.onSystemUninstallDialogReturned()
-            advanceUntilIdle()
-            assertTrue(vm.uiState.value.feedbackMessage!!.contains("T.A.R.M.S. remains installed"))
-            assertNull(pairingRepo.pendingUninstallRequest.first())
+                // 3. System dialog returns (user pressed Cancel) -> app reports CANCELLED_BY_USER and stays installed
+                server.enqueue(
+                    MockResponse().setResponseCode(200).setBody(
+                        """{"accepted":true,"requestId":"uninst_live_1","outcome":"CANCELLED_BY_USER"}""",
+                    ),
+                )
+                vm.onSystemUninstallDialogReturned()
+                val step3Deadline = System.currentTimeMillis() + 5_000L
+                while ((server.requestCount < 3 || pairingRepo.pendingUninstallRequest.first() != null) &&
+                    System.currentTimeMillis() < step3Deadline
+                ) {
+                    runCurrent()
+                    Thread.sleep(10L)
+                }
+                runCurrent()
+                assertTrue(vm.uiState.value.feedbackMessage!!.contains("T.A.R.M.S. remains installed"))
+                assertNull(pairingRepo.pendingUninstallRequest.first())
 
-            server.takeRequest() // heartbeat
-            val unconfirmedReq = server.takeRequest()
-            assertEquals("/v1/uninstall/ack", unconfirmedReq.path)
-            assertTrue(unconfirmedReq.body.readUtf8().contains("UNINSTALL_REQUESTED_UNCONFIRMED"))
-            val cancelReq = server.takeRequest()
-            assertEquals("/v1/uninstall/ack", cancelReq.path)
-            assertTrue(cancelReq.body.readUtf8().contains("CANCELLED_BY_USER"))
+                assertNotNull(server.takeRequest(2, TimeUnit.SECONDS)) // heartbeat
+                val unconfirmedReq = server.takeRequest(2, TimeUnit.SECONDS)!!
+                assertEquals("/v1/uninstall/ack", unconfirmedReq.path)
+                assertTrue(unconfirmedReq.body.readUtf8().contains("UNINSTALL_REQUESTED_UNCONFIRMED"))
+                val cancelReq = server.takeRequest(2, TimeUnit.SECONDS)!!
+                assertEquals("/v1/uninstall/ack", cancelReq.path)
+                assertTrue(cancelReq.body.readUtf8().contains("CANCELLED_BY_USER"))
+            } finally {
+                collectJob.cancel()
+                vmStore.clear()
+                runCurrent()
+            }
 
             // 4. Replaying the same requestId on heartbeat is ignored locally (never re-surfaces)
             server.enqueue(
@@ -536,15 +564,14 @@ class OwnerUninstallSecurityTest {
                     """{"accepted":true,"requestId":"uninst_bad_sig","outcome":"REJECTED_INVALID"}""",
                 ),
             )
-            assertTrue(pairingRepo.sendHeartbeat() is AppResult.Success)
+            val step5Result = pairingRepo.sendHeartbeat()
+            assertTrue("Expected Success at step 5, got $step5Result", step5Result is AppResult.Success)
             assertNull(pairingRepo.pendingUninstallRequest.first())
-            server.takeRequest() // replay heartbeat
-            server.takeRequest() // bad sig heartbeat
-            val rejectAck = server.takeRequest()
+            assertNotNull(server.takeRequest(2, TimeUnit.SECONDS)) // replay heartbeat
+            assertNotNull(server.takeRequest(2, TimeUnit.SECONDS)) // bad sig heartbeat
+            val rejectAck = server.takeRequest(2, TimeUnit.SECONDS)!!
             assertEquals("/v1/uninstall/ack", rejectAck.path)
             assertTrue(rejectAck.body.readUtf8().contains("REJECTED_INVALID"))
-
-            collectJob.cancel()
         } finally {
             Dispatchers.resetMain()
         }

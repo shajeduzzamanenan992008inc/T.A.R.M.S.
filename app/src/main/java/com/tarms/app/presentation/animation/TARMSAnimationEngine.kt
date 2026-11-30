@@ -44,6 +44,7 @@ object TARMSAnimationEngine {
     const val SPLASH_HOLD_MS: Long = 900L
     const val SPLASH_REVEAL_MS: Int = 520
     const val SHUTDOWN_INTERACTIVE_MS: Int = 850
+    const val SHUTDOWN_STEP_MS: Long = 16L
 
     val EaseOut: Easing = FastOutSlowInEasing
 
@@ -134,6 +135,24 @@ object TARMSAnimationEngine {
 
     fun startupTransitionSpec(reducedMotion: Boolean): AnimationSpec<Float> =
         if (reducedMotion) InstantSpec else SplashProgressAnimationSpec
+
+    fun shutdownDurationMs(
+        reducedMotion: Boolean,
+        durationMs: Int = SHUTDOWN_INTERACTIVE_MS,
+    ): Int = if (reducedMotion) 0 else durationMs.coerceAtLeast(0)
+
+    fun shutdownStageLabel(
+        elapsedFraction: Float,
+        finalLabel: String = "Shutting down T.A.R.M.S. Control Center…",
+    ): String {
+        val clamped = elapsedFraction.coerceIn(0f, 1f)
+        return when {
+            clamped < 0.28f -> "Securing Keystore Enclave…"
+            clamped < 0.62f -> "Closing Encrypted TLS Channels…"
+            clamped < 0.90f -> "Clearing Ephemeral Buffers…"
+            else -> finalLabel
+        }
+    }
 
     fun shutdownTransitionSpec(
         reducedMotion: Boolean,

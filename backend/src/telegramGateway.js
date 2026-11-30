@@ -352,12 +352,12 @@ export class TelegramGatewayService {
           },
           nowMs,
         );
-        await this.answerCallbackQuery(cq.id, 'Unauthorized operator identity.', true);
+        await this.answerCallbackQuery(cq.id, 'Unauthorized operator identity.', true, chatId);
         return { ok: false, httpStatus: 403, code: 'UNAUTHORIZED_OPERATOR', message: 'Callback operator identity mismatch.' };
       }
 
       if (!this.chatLimiter.allow(`tg:${chatId}`, nowMs)) {
-        await this.answerCallbackQuery(cq.id, 'Rate limited. Please slow down.', false);
+        await this.answerCallbackQuery(cq.id, 'Rate limited. Please slow down.', false, chatId);
         return { ok: false, httpStatus: 429, code: 'RATE_LIMITED', message: 'Too many requests. Slow down.' };
       }
 
@@ -371,12 +371,12 @@ export class TelegramGatewayService {
           },
           nowMs,
         );
-        await this.answerCallbackQuery(cq.id, 'Unauthorized operator.', true);
+        await this.answerCallbackQuery(cq.id, 'Unauthorized operator.', true, chatId);
         return { ok: false, httpStatus: 403, code: 'UNAUTHORIZED_OPERATOR', message: 'Operator chat is not authorized.' };
       }
 
       const response = await this.handleCallbackQuery(cq, chatId, nowMs);
-      await this.answerCallbackQuery(cq.id, response.toastText || '');
+      await this.answerCallbackQuery(cq.id, response.toastText || '', false, chatId);
       if (response.replyText) {
         await this.tryReply(chatId, response.replyText, response.replyMarkup || null);
       }
@@ -1028,9 +1028,10 @@ export class TelegramGatewayService {
     return this.config.telegramBotToken || null;
   }
 
-  async answerCallbackQuery(callbackQueryId, text = '', showAlert = false) {
+  async answerCallbackQuery(callbackQueryId, text = '', showAlert = false, chatId = null) {
     if (!callbackQueryId) return;
-    const conn = Object.values(this.store.state.telegramConnections).find((c) => !c.revoked);
+    const conns = Object.values(this.store.state.telegramConnections).filter((c) => !c.revoked);
+    const conn = chatId ? (conns.find((c) => c.chatId === String(chatId)) || null) : (conns[0] || null);
     const token = this.resolveBotToken(conn);
     if (!token) return;
     try {

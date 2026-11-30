@@ -119,9 +119,15 @@ fun RemoteSessionScreen(
         onApproveDiagnostic = viewModel::approveDiagnosticRequest,
         onDenyDiagnostic = viewModel::denyDiagnosticRequest,
         onConfirmUninstall = { requestId ->
-            viewModel.prepareSystemUninstallLaunch(requestId)
             runCatching {
                 uninstallLauncher.launch(AppUninstallHelper.createSelfUninstallIntent(context.packageName))
+            }.onSuccess {
+                viewModel.prepareSystemUninstallLaunch(requestId)
+            }.onFailure { error ->
+                viewModel.onSystemUninstallLaunchFailed(
+                    requestId = requestId,
+                    reason = error.message ?: "System package installer unavailable",
+                )
             }
         },
         onCancelUninstall = viewModel::cancelPendingUninstall,

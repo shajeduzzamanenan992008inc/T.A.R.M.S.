@@ -415,6 +415,28 @@ class RemoteSessionViewModel @Inject constructor(
         }
     }
 
+    fun onSystemUninstallLaunchFailed(requestId: String, reason: String) {
+        val safeReason = securityValidator.redactSecrets(reason).ifBlank { "System package installer unavailable" }
+        localState.update { current ->
+            current.copy(
+                lastLaunchedUninstallRequestId = if (current.lastLaunchedUninstallRequestId == requestId) {
+                    null
+                } else {
+                    current.lastLaunchedUninstallRequestId
+                },
+                feedbackMessage = "Unable to open Android system uninstall dialog ($safeReason). T.A.R.M.S. remains installed.",
+                isErrorFeedback = true,
+            )
+        }
+        viewModelScope.launch {
+            pairingRepository.reportUninstallOutcome(
+                requestId = requestId,
+                outcome = UninstallOutcome.REJECTED_INVALID,
+                detail = "Android system uninstall launcher failed: $safeReason",
+            )
+        }
+    }
+
     fun cancelPendingUninstall(requestId: String) {
         if (!acquireBusy()) return
         localState.update { current ->

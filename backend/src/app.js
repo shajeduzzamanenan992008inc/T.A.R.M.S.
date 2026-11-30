@@ -989,7 +989,7 @@ export function createTarmsBackendApp({
       return respond(403, { code: 'SESSION_INVALID', message: 'Session revoked or expired.', requestId, serverTimeEpochMs: nowMs });
     }
     const snap = body.snapshot;
-    if (!snap || typeof snap !== 'object') {
+    if (!snap || typeof snap !== 'object' || Array.isArray(snap)) {
       return respond(400, { code: 'INVALID_SNAPSHOT', message: 'Diagnostic snapshot payload missing.', requestId, serverTimeEpochMs: nowMs });
     }
     const sigPayload = `DIAG|${body.requestId}|${auth.device.deviceId}|${session.sessionId}|${Number(snap.capturedAtEpochMs || 0)}`;
@@ -1000,6 +1000,9 @@ export function createTarmsBackendApp({
     if (existingReq) {
       if (existingReq.deviceId !== auth.device.deviceId || existingReq.sessionId !== session.sessionId) {
         return respond(403, { code: 'DIAGNOSTIC_MISMATCH', message: 'Diagnostic request does not belong to this device/session.', requestId, serverTimeEpochMs: nowMs });
+      }
+      if (existingReq.status !== 'PENDING_OWNER_APPROVAL') {
+        return respond(409, { code: 'DIAGNOSTIC_ALREADY_RESOLVED', message: `Diagnostic request already ${existingReq.status}.`, requestId, serverTimeEpochMs: nowMs });
       }
       if (nowMs >= existingReq.expiresAtEpochMs) {
         return respond(410, { code: 'DIAGNOSTIC_REQUEST_EXPIRED', message: 'Diagnostic request expired.', requestId, serverTimeEpochMs: nowMs });
@@ -1217,7 +1220,14 @@ function readJsonBody(req, maxBytes) {
     req.on('end', () => {
       if (total === 0) return resolve({});
       try {
-        resolve(JSON.parse(Buffer.concat(chunks).toString('utf8')));
+        const parsed = JSON.parse(Buffer.concat(chunks).toString('utf8'));
+        if (parsed === null || typeof parsed !== 'object' || Array.isArray(parsed)) {
+          const err = new Error('JSON request body must be a JSON object.');
+          err.code = 'INVALID_JSON_OBJECT';
+          reject(err);
+          return;
+        }
+        resolve(parsed);
       } catch {
         const err = new Error('Malformed JSON request body.');
         err.code = 'INVALID_JSON';

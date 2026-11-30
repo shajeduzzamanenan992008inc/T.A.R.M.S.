@@ -1,3 +1,4 @@
+import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { openDatabase, verifyDatabaseReadiness } from './db.js';
@@ -37,7 +38,7 @@ export class SqliteStore {
     }
     try {
       const parsed = JSON.parse(fs.readFileSync(legacyJsonPath, 'utf8'));
-      this.state = { ...EMPTY_STATE(), ...parsed, schemaVersion: 2 };
+      this.state = { ...EMPTY_STATE(), ...parsed, schemaVersion: 3 };
       this.persist();
     } catch {
     }
@@ -439,7 +440,7 @@ export class SqliteStore {
 
   recordAudit(event, nowMs) {
     const entry = {
-      id: `aud_${nowMs}_${this.state.auditEvents.length + 1}_${Math.random().toString(36).slice(2, 6)}`,
+      id: `aud_${nowMs}_${this.state.auditEvents.length + 1}_${crypto.randomBytes(3).toString('hex')}`,
       timestampEpochMs: nowMs,
       category: String(event.category || 'SYSTEM'),
       severity: String(event.severity || 'INFO'),

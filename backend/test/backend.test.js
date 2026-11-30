@@ -26,6 +26,7 @@ function createEcdsaDevice() {
 
 function createFakeTelegramFetch() {
   const sentMessages = [];
+  const callbackAnswers = [];
   const fetchFn = async (url, opts = {}) => {
     if (url.endsWith('/getMe')) {
       return { ok: true, status: 200, json: { ok: true, result: { id: 777001, is_bot: true, first_name: 'TARMS Bot', username: 'tarms_prod_bot' } } };
@@ -36,6 +37,11 @@ function createFakeTelegramFetch() {
     if (url.endsWith('/sendChatAction')) {
       return { ok: true, status: 200, json: { ok: true, result: true } };
     }
+    if (url.endsWith('/answerCallbackQuery')) {
+      const payload = JSON.parse(opts.body || '{}');
+      callbackAnswers.push({ url, payload });
+      return { ok: true, status: 200, json: { ok: true, result: true } };
+    }
     if (url.endsWith('/sendMessage')) {
       const payload = JSON.parse(opts.body || '{}');
       sentMessages.push(payload);
@@ -43,7 +49,7 @@ function createFakeTelegramFetch() {
     }
     return { ok: false, status: 404, json: { ok: false, description: 'Not Found' } };
   };
-  return { fetchFn, sentMessages };
+  return { fetchFn, sentMessages, callbackAnswers };
 }
 
 async function startTestBackend(overrides = {}) {
@@ -1138,5 +1144,103 @@ test('owner-controlled uninstall rejects unauthorized operators, cross-operator 
     await ctx.close();
   }
 });
+
+test('non-object JSON payloads, multi-operator callback token routing, and duplicate diagnostic uploads are handled safely', async () => {
+  const ctx = await startTestBackend();
+  try {
+    // Non-object JSON bodies (array / primitive / null) return 400 INVALID_JSON_OBJECT
+    for (const badBody of ['[]', 'null', '"hello"', '42']) {
+      const badRes = await fetch(`${ctx.baseUrl}/v1/devices/register`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: badBody,
+      });
+      const badJson = await badRes.json();
+      assert.equal(badRes.status, 400);
+      assert.equal(badJson.code, 'INVALID_JSON_OBJECT');
+    }
+
+    // Connect two distinct operator bots (Operator A and Operator B)
+    const tokenA = '111111111:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA';
+    const tokenB = '222222222:BBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBB';
+    await ctx.req('POST', '/v1/telegram/connect', { botToken: tokenA, chatId: '900111222' });
+    await ctx.req('POST', '/v1/telegram/connect', { botToken: tokenB, chatId: '888000111' });
+
+    const devB = createEcdsaDevice();
+    const regB = await ctx.req('POST', '/v1/devices/register', {
+      requestId: 'multi-rb',
+      idempotencyKey: 'multi-rb',
+      deviceId: devB.deviceId,
+      deviceModel: 'Pixel Multi',
+      devicePublicKeyBase64: devB.publicKeyBase64,
+    });
+    const bearB = `Bearer ${regB.json.deviceToken}`;
+    const ts = 1_750_000_000_000;
+    const codeB = 'MULT-4567';
+    await ctx.req('POST', '/v1/pairing/initiate', {
+      requestId: 'multi-pi',
+      deviceId: devB.deviceId,
+      pairingCode: codeB,
+      expiresAtEpochMs: ts + 600_000,
+      deviceSignatureBase64: devB.sign(`INITIATE|${devB.deviceId}|${sha256Hex(codeB)}|${ts + 600_000}`),
+    }, { Authorization: bearB });
+    const verB = await ctx.req('POST', '/v1/pairing/verify', {
+      requestId: 'multi-pv',
+      deviceId: devB.deviceId,
+      pairingCode: codeB,
+      operatorChatId: '888000111',
+      clientTimestampEpochMs: ts,
+      deviceSignatureBase64: devB.sign(`VERIFY|${devB.deviceId}|${sha256Hex(codeB)}|${ts}`),
+    }, { Authorization: bearB });
+    const sessB = await ctx.req('POST', '/v1/sessions', {
+      requestId: 'multi-sc',
+      deviceId: devB.deviceId,
+      pairingSessionId: verB.json.sessionId,
+      requestedScopes: ['DIAGNOSTICS_READ_ONLY', 'SESSION_STATUS_SYNC'],
+      requestedTimeoutMinutes: 30,
+      clientTimestampEpochMs: ts,
+      deviceSignatureBase64: devB.sign(`SESSION_CREATE|${devB.deviceId}|${verB.json.sessionId}|DIAGNOSTICS_READ_ONLY,SESSION_STATUS_SYNC|${ts}`),
+    }, { Authorization: `Bearer ${verB.json.sessionToken}` });
+    const sessBearerB = `Bearer ${sessB.json.sessionToken}`;
+
+    // Operator B callback answers through tokenB, NOT tokenA
+    const whHeaders = { 'X-Telegram-Bot-Api-Secret-Token': 'wh_secret_123456' };
+    const cbRes = await ctx.req('POST', '/v1/telegram/webhook', {
+      update_id: 991,
+      callback_query: {
+        id: 'cq_op_b',
+        from: { id: 888000111 },
+        message: { chat: { id: 888000111 } },
+        data: `uninst:req:${devB.deviceId}`,
+      },
+    }, whHeaders);
+    assert.equal(cbRes.status, 200);
+    assert.equal(ctx.telegram.callbackAnswers.length, 1);
+    assert.ok(ctx.telegram.callbackAnswers[0].url.includes(`/bot${tokenB}/answerCallbackQuery`));
+
+    // Diagnostic request can only be resolved once (second upload returns 409 DIAGNOSTIC_ALREADY_RESOLVED)
+    const diagReq = await ctx.req('POST', '/v1/diagnostics/request', {
+      sessionId: verB.json.sessionId,
+      reason: 'Verify battery',
+    }, { Authorization: sessBearerB });
+    assert.equal(diagReq.status, 200);
+    const snapTs = ts + 1000;
+    const diagPayload = {
+      requestId: diagReq.json.requestId,
+      sessionId: verB.json.sessionId,
+      approvedByOwner: true,
+      snapshot: { capturedAtEpochMs: snapTs, batteryPercent: 90 },
+      deviceSignatureBase64: devB.sign(`DIAG|${diagReq.json.requestId}|${devB.deviceId}|${verB.json.sessionId}|${snapTs}`),
+    };
+    const firstUpload = await ctx.req('POST', '/v1/diagnostics/report', diagPayload, { Authorization: sessBearerB });
+    assert.equal(firstUpload.status, 200);
+    const dupUpload = await ctx.req('POST', '/v1/diagnostics/report', diagPayload, { Authorization: sessBearerB });
+    assert.equal(dupUpload.status, 409);
+    assert.equal(dupUpload.json.code, 'DIAGNOSTIC_ALREADY_RESOLVED');
+  } finally {
+    await ctx.close();
+  }
+});
+
 
 
