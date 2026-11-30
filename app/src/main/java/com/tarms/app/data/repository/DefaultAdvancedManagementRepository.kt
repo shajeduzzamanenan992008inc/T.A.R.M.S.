@@ -7,7 +7,10 @@ import com.tarms.app.core.diagnostics.DeviceDiagnosticsProvider
 import com.tarms.app.core.diagnostics.NetworkDiagnosticsProvider
 import com.tarms.app.data.preferences.TarmsPreferencesDataSource
 import com.tarms.app.domain.model.AlertNotificationItem
+import com.tarms.app.domain.model.AlertPreferenceItem
 import com.tarms.app.domain.model.AuditCategory
+import com.tarms.app.domain.model.CommandHistoryPage
+import com.tarms.app.domain.model.CommandHistoryQuery
 import com.tarms.app.domain.model.AuditSeverity
 import com.tarms.app.domain.model.DeviceGroupSummary
 import com.tarms.app.domain.model.DevicePolicyProfile
@@ -20,6 +23,7 @@ import com.tarms.app.domain.model.SecurityRuleEvent
 import com.tarms.app.domain.model.SecurityStatusSummary
 import com.tarms.app.domain.model.SessionTimelineItem
 import com.tarms.app.domain.model.SignedDiagnosticReport
+import com.tarms.app.domain.model.TarmsAlertTypes
 import com.tarms.app.domain.model.TelemetrySamplePoint
 import com.tarms.app.domain.model.TimeLimitedGrantItem
 import com.tarms.app.domain.model.TotpEnrollmentResult
@@ -52,6 +56,8 @@ import com.tarms.app.networking.dto.WebRtcCloseRequestDto
 import com.tarms.app.networking.dto.WebRtcIceCandidatePayloadDto
 import com.tarms.app.networking.dto.WebRtcIceCandidateRequestDto
 import com.tarms.app.networking.dto.WebRtcOfferRequestDto
+import com.tarms.app.security.session.AuthFailureClassifier
+import com.tarms.app.security.session.AuthSessionEventBus
 import com.tarms.app.security.validation.SecurityValidator
 import com.tarms.app.security.validation.ValidationResult
 import com.tarms.app.security.vault.DeviceAuthVault
@@ -76,6 +82,7 @@ class DefaultAdvancedManagementRepository @Inject constructor(
     private val validator: SecurityValidator,
     private val timeProvider: TimeProvider,
     private val json: Json,
+    private val authSessionEventBus: AuthSessionEventBus,
 ) : AdvancedManagementRepository {
 
     private suspend fun requireContext(): AppResult<Pair<String, String>> {
@@ -108,6 +115,9 @@ class DefaultAdvancedManagementRepository @Inject constructor(
                 AppResult.Success(mapper(body))
             } else {
                 val err = callHelper.parseError(response)
+                if (AuthFailureClassifier.isSessionInvalidating(response.code(), err.code)) {
+                    authSessionEventBus.invalidate(err.message, source = "advanced_api")
+                }
                 AppResult.Failure(err.code, err.message)
             }
         } catch (e: Exception) {
@@ -395,6 +405,32 @@ class DefaultAdvancedManagementRepository @Inject constructor(
         )
     }
 
+    override suspend fun fetchCommandHistory(query: CommandHistoryQuery): AppResult<CommandHistoryPage> {
+        val params = buildList {
+            if (query.deviceId.isNotBlank()) add("deviceId=${URLEncoder.encode(query.deviceId, "UTF-8")}")
+            if (query.status.isNotBlank()) add("status=${URLEncoder.encode(query.status, "UTF-8")}")
+            if (query.commandType.isNotBlank()) add("commandType=${URLEncoder.encode(query.commandType, "UTF-8")}")
+            query.fromEpochMs?.takeIf { it > 0 }?.let { add("fromEpochMs=$it") }
+            query.toEpochMs?.takeIf { it > 0 }?.let { add("toEpochMs=$it") }
+            add("limit=${query.limit.coerceIn(1, CommandHistoryQuery.MAX_PAGE_SIZE)}")
+            add("offset=${query.offset.coerceAtLeast(0)}")
+        }
+        val qs = params.joinToString("&")
+        return executeAuthCall(
+            block = { baseUrl, auth -> backendApi.getCommands("$baseUrl/v1/commands?$qs", auth) },
+            mapper = { dto ->
+                CommandHistoryPage(
+                    commands = dto.commands.map(::mapCommand),
+                    total = dto.total,
+                    returned = dto.returned,
+                    limit = if (dto.limit > 0) dto.limit else query.limit,
+                    offset = dto.offset,
+                    hasMore = dto.hasMore,
+                )
+            },
+        )
+    }
+
     override suspend fun enqueueCommand(
         deviceId: String,
         sessionId: String,
@@ -480,6 +516,45 @@ class DefaultAdvancedManagementRepository @Inject constructor(
             mapper = { Unit },
         )
     }
+
+    override suspend fun fetchAlertPreferences(): AppResult<List<AlertPreferenceItem>> = executeAuthCall(
+        block = { baseUrl, auth -> backendApi.getNotificationPreferences("$baseUrl/v1/notification-preferences", auth) },
+        mapper = { dto ->
+            val ownerWide = dto.preferences.filter { it.deviceId == "*" }
+            TarmsAlertTypes.entries.map { descriptor ->
+                val pref = ownerWide.firstOrNull { it.alertType == descriptor.alertType }
+                AlertPreferenceItem(
+                    alertType = descriptor.alertType,
+                    title = descriptor.title,
+                    description = descriptor.description,
+                    enabled = pref?.enabled ?: true,
+                    batteryThresholdPct = pref?.batteryThresholdPct ?: 20,
+                    offlineGraceMs = pref?.offlineGraceMs ?: 180_000L,
+                )
+            }
+        },
+    )
+
+    override suspend fun saveAlertPreference(
+        alertType: String,
+        enabled: Boolean,
+        batteryThresholdPct: Int,
+        offlineGraceMs: Long,
+    ): AppResult<Unit> = executeAuthCall(
+        block = { baseUrl, auth ->
+            backendApi.updateNotificationPreferences(
+                "$baseUrl/v1/notification-preferences",
+                NotificationPrefUpdateRequestDto(
+                    alertType = alertType,
+                    enabled = enabled,
+                    batteryThresholdPct = batteryThresholdPct.coerceIn(5, 90),
+                    offlineGraceMs = offlineGraceMs.coerceIn(30_000L, 86_400_000L),
+                ),
+                auth,
+            )
+        },
+        mapper = { Unit },
+    )
 
     override suspend fun fetchSecurityStatus(): AppResult<SecurityStatusSummary> = executeAuthCall(
         block = { baseUrl, auth -> backendApi.getSecurityStatus("$baseUrl/v1/security/status", auth) },
@@ -742,5 +817,8 @@ class DefaultAdvancedManagementRepository @Inject constructor(
         createdAtEpochMs = c.createdAtEpochMs,
         expiresAtEpochMs = c.expiresAtEpochMs,
         resultSummary = c.resultSummary,
+        completedAtEpochMs = c.executedAtEpochMs,
+        expired = c.expired,
+        errorCode = c.errorCode,
     )
 }

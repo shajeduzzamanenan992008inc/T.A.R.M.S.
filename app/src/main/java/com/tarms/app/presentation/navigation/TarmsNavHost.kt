@@ -64,7 +64,9 @@ import com.tarms.app.presentation.components.TarmsAnimatedFooter
 import com.tarms.app.presentation.components.TarmsFooterHeight
 import com.tarms.app.presentation.components.TarmsNavDestination
 import com.tarms.app.presentation.screens.about.AboutScreen
+import com.tarms.app.presentation.screens.alertpreferences.AlertPreferencesScreen
 import com.tarms.app.presentation.screens.appinventory.AppInventoryScreen
+import com.tarms.app.presentation.screens.commandhistory.CommandHistoryScreen
 import com.tarms.app.presentation.screens.commands.CommandCenterScreen
 import com.tarms.app.presentation.screens.connection.ConnectionStatusScreen
 import com.tarms.app.presentation.screens.dashboard.DashboardScreen
@@ -131,6 +133,7 @@ private val TOP_LEVEL_DESTINATIONS = listOf(
 @Composable
 fun TarmsNavHost(
     widthSizeClass: WindowWidthSizeClass,
+    startDestination: TarmsRoute = TarmsRoute.Splash,
     shutdownState: ShutdownUiState? = null,
     onRequestShutdown: ((Boolean) -> Unit)? = null,
     onExitApp: () -> Unit = {},
@@ -249,7 +252,7 @@ fun TarmsNavHost(
                         ) {
                             NavHost(
                                 navController = navController,
-                                startDestination = TarmsRoute.Splash,
+                                startDestination = startDestination,
                                 modifier = Modifier
                                     .widthIn(max = 860.dp)
                                     .fillMaxSize(),
@@ -379,6 +382,8 @@ fun TarmsNavHost(
                                                 }
                                             },
                                             onOpenSecurityCenter = { navController.navigate(TarmsRoute.SecurityCenter) },
+                                            onOpenCommandHistory = { navController.navigate(TarmsRoute.CommandHistory) },
+                                            onOpenAlertPreferences = { navController.navigate(TarmsRoute.AlertPreferences) },
                                         )
                                 }
 
@@ -414,6 +419,18 @@ fun TarmsNavHost(
 
                                 composable<TarmsRoute.SecurityCenter> {
                                     SecurityCenterScreen(
+                                        onNavigateBack = { navController.popBackStack() },
+                                    )
+                                }
+
+                                composable<TarmsRoute.CommandHistory> {
+                                    CommandHistoryScreen(
+                                        onNavigateBack = { navController.popBackStack() },
+                                    )
+                                }
+
+                                composable<TarmsRoute.AlertPreferences> {
+                                    AlertPreferencesScreen(
                                         onNavigateBack = { navController.popBackStack() },
                                     )
                                 }

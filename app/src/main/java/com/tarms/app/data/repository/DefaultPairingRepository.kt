@@ -37,6 +37,7 @@ import com.tarms.app.networking.dto.SessionRevokeRequestDto
 import com.tarms.app.networking.dto.UninstallAckRequestDto
 import com.tarms.app.security.identity.DeviceIdentity
 import com.tarms.app.security.identity.DeviceIdentityManager
+import com.tarms.app.security.session.AuthSessionEventBus
 import com.tarms.app.security.validation.AuthorizationDecision
 import com.tarms.app.security.validation.SecurityValidator
 import com.tarms.app.security.validation.ValidationResult
@@ -64,6 +65,7 @@ class DefaultPairingRepository @Inject constructor(
     private val auditLogRepository: AuditLogRepository,
     private val timeProvider: TimeProvider,
     private val screenShareController: ScreenShareController,
+    private val authSessionEventBus: AuthSessionEventBus,
 ) : PairingRepository {
 
     private val mutex = Mutex()
@@ -319,6 +321,7 @@ class DefaultPairingRepository @Inject constructor(
                     title = "Device Paired via HTTPS Backend",
                     detail = "Session ${paired.sessionId.take(8)}… authorized for ${paired.operatorLabel}.",
                 )
+                authSessionEventBus.markAuthenticated(source = "pairing_verify")
                 AppResult.Success(paired)
             } else {
                 val parsed = backendCallHelper.parseError(response, body?.errorCode?.ifBlank { null } ?: "BACKEND_AUTH_REJECTED")
@@ -499,6 +502,7 @@ class DefaultPairingRepository @Inject constructor(
                 detail = "Session ${session.sessionId.orEmpty().take(8)}… started with scopes: ${serverScopes.joinToString { it.label }}",
             )
             telegramGateway.notifySessionStateChanged(body.sessionId, "Support session started")
+            authSessionEventBus.markAuthenticated(source = "session_start")
             AppResult.Success(session)
         } catch (e: Exception) {
             val msg = validator.redactSecrets(e.message ?: "Failed to create server-authorized session.")
@@ -1242,6 +1246,7 @@ class DefaultPairingRepository @Inject constructor(
     private suspend fun applyRevocationLocked(reason: String): PairingState.Revoked {
         val now = timeProvider.nowEpochMs()
         val safeReason = validator.redactSecrets(reason)
+        authSessionEventBus.invalidate(safeReason, source = "pairing_revocation")
         screenShareController.stopSharing(safeReason)
         val currentSession = prefs.remoteSessionFlow.first()
         val currentPairing = prefs.pairingStateFlow.first()
@@ -1282,6 +1287,7 @@ class DefaultPairingRepository @Inject constructor(
     private suspend fun applyExpirationLocked(reason: String): PairingState.Expired {
         val now = timeProvider.nowEpochMs()
         screenShareController.stopSharing(reason)
+        authSessionEventBus.invalidate(validator.redactSecrets(reason), source = "session_expiry")
         val expired = PairingState.Expired(expiredAtEpochMs = now, reason = reason)
         prefs.savePendingDiagnosticRequest(null)
         prefs.savePendingUninstallRequest(null)

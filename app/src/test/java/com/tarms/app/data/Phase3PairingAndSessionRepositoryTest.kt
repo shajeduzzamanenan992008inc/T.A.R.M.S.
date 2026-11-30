@@ -8,6 +8,7 @@ import com.tarms.app.data.preferences.TarmsPreferencesDataSource
 import com.tarms.app.data.repository.DefaultAuditLogRepository
 import com.tarms.app.data.repository.DefaultConsentRepository
 import com.tarms.app.data.repository.DefaultPairingRepository
+import com.tarms.app.security.session.AuthSessionEventBus
 import com.tarms.app.data.repository.DefaultSettingsRepository
 import com.tarms.app.domain.model.ConsentRecord
 import com.tarms.app.domain.model.DeviceSnapshot
@@ -252,6 +253,7 @@ class Phase3PairingAndSessionRepositoryTest {
             auditLogRepository = auditRepo,
             timeProvider = clock,
             screenShareController = screenShareController,
+            authSessionEventBus = AuthSessionEventBus(clock),
         )
         return Harness(clock, prefs, identityManager, vault, diagnostics, gateway, auditRepo, consentRepo, settingsRepo, pairingRepo, screenShareController)
     }

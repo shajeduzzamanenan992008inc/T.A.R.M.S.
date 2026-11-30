@@ -13,6 +13,7 @@ import com.tarms.app.core.diagnostics.AndroidDeviceDiagnosticsProvider
 import com.tarms.app.core.diagnostics.AndroidNetworkDiagnosticsProvider
 import com.tarms.app.data.preferences.TarmsPreferencesDataSource
 import com.tarms.app.data.repository.DefaultAdvancedManagementRepository
+import com.tarms.app.security.session.AuthSessionEventBus
 import com.tarms.app.data.repository.DefaultAuditLogRepository
 import com.tarms.app.domain.model.DeviceSnapshot
 import com.tarms.app.domain.model.NetworkTransport
@@ -131,6 +132,7 @@ class AdvancedFeaturesRepositoryAndDiagnosticsTest {
             validator = validator,
             timeProvider = clock,
             json = json,
+            authSessionEventBus = AuthSessionEventBus(clock),
         )
         return prefs to repo
     }

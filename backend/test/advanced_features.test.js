@@ -422,7 +422,13 @@ test('automation engine (battery hysteresis, offline grace + recovery, maintenan
       body: JSON.stringify({ deviceId: dev.deviceId, batteryPercent: 12, isCharging: true, capturedAtEpochMs: clockMs }),
     });
     let alertsRes = await (await fetch(`${baseUrl}/v1/alerts`, { headers: { Authorization: `Bearer ${deviceToken}` } })).json();
-    assert.equal(alertsRes.alerts.length, 0);
+    // Lifecycle alerts (pairing/session) exist by design; charging at 12% must raise no
+    // battery or offline alert.
+    assert.equal(
+      alertsRes.alerts.filter((a) => ['LOW_BATTERY', 'DEVICE_OFFLINE'].includes(a.alertType)).length,
+      0,
+      'charging at 12% must not raise a battery or offline alert',
+    );
 
     // Discharging at 15% triggers ONE LOW_BATTERY alert; repeated 14% is deduplicated
     await fetch(`${baseUrl}/v1/telemetry/samples`, {

@@ -26,6 +26,7 @@ import com.tarms.app.data.preferences.TarmsPreferencesDataSource
 import com.tarms.app.data.repository.DefaultAuditLogRepository
 import com.tarms.app.data.repository.DefaultConsentRepository
 import com.tarms.app.data.repository.DefaultPairingRepository
+import com.tarms.app.security.session.AuthSessionEventBus
 import com.tarms.app.data.repository.DefaultSettingsRepository
 import com.tarms.app.domain.model.ConnectionStatusSnapshot
 import com.tarms.app.domain.model.ConsentRecord
@@ -425,6 +426,7 @@ class OwnerUninstallSecurityTest {
                 auditLogRepository = auditRepo,
                 timeProvider = clock,
                 screenShareController = screenShareController,
+                authSessionEventBus = AuthSessionEventBus(clock),
             )
 
             consentRepo.acceptConsent(allowDiagnostics = true, allowSessionNotifications = true)

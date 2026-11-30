@@ -21,6 +21,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.KeyboardArrowRight
 import androidx.compose.material.icons.outlined.CloudSync
+import androidx.compose.material.icons.outlined.History
 import androidx.compose.material.icons.outlined.Info
 import androidx.compose.material.icons.outlined.LinkOff
 import androidx.compose.material.icons.outlined.Lock
@@ -83,6 +84,8 @@ fun SettingsScreen(
     onTelegramDisconnected: () -> Unit,
     onConsentReset: () -> Unit,
     onOpenSecurityCenter: () -> Unit = {},
+    onOpenCommandHistory: () -> Unit = {},
+    onOpenAlertPreferences: () -> Unit = {},
     viewModel: SettingsViewModel = hiltViewModel(),
 ) {
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
@@ -107,6 +110,8 @@ fun SettingsScreen(
         onOfflineGraceSelected = viewModel::setOfflineGraceSeconds,
         onSyncAlertThresholds = viewModel::syncAlertPreferencesToBackend,
         onOpenSecurityCenter = onOpenSecurityCenter,
+        onOpenCommandHistory = onOpenCommandHistory,
+        onOpenAlertPreferences = onOpenAlertPreferences,
     )
 }
 
@@ -132,6 +137,8 @@ fun SettingsContent(
     onOfflineGraceSelected: (Int) -> Unit = {},
     onSyncAlertThresholds: () -> Unit = {},
     onOpenSecurityCenter: () -> Unit = {},
+    onOpenCommandHistory: () -> Unit = {},
+    onOpenAlertPreferences: () -> Unit = {},
 ) {
     val settings = uiState.settings
     var showDisconnectDialog by rememberSaveable { mutableStateOf(false) }
@@ -331,6 +338,20 @@ fun SettingsContent(
 
             TARMSCard(modifier = Modifier.tarmsStaggeredEntrance(5)) {
                 TARMSSectionHeader(title = "Governance & Identity", icon = Icons.Outlined.Shield)
+                SettingsNavRow(
+                    icon = Icons.Outlined.History,
+                    title = "Command History",
+                    subtitle = "Server-filtered allowlisted command trail with redacted summaries",
+                    testTag = "settings_command_history_row",
+                    onClick = onOpenCommandHistory,
+                )
+                SettingsNavRow(
+                    icon = Icons.Outlined.NotificationsActive,
+                    title = "Alert Preferences",
+                    subtitle = "Enable or disable each backend-implemented Telegram alert type",
+                    testTag = "settings_alert_preferences_row",
+                    onClick = onOpenAlertPreferences,
+                )
                 SettingsNavRow(
                     icon = Icons.Outlined.Security,
                     title = "Security & 2FA Center",

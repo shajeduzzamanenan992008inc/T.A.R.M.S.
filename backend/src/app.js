@@ -74,6 +74,34 @@ export function createTarmsBackendApp({
     now,
   });
   gateway.automationEngine = automationEngine;
+
+  /**
+   * Emits an owner-visible lifecycle alert through the automation engine.
+   * Respects per-device/owner notification preferences, maintenance windows and
+   * dedup keys. Alert content is never derived from credentials.
+   */
+  function emitLifecycleAlert({ device, alertType, severity = 'INFO', title, message, dedupKey }, nowMsArg) {
+    const ownerChatId = device?.pairedOperatorChatId || config.allowedChatIds?.[0] || '';
+    if (!ownerChatId || !device?.deviceId) return null;
+    const pref = automationEngine.getNotificationPref(ownerChatId, device.deviceId, alertType);
+    if (pref.enabled === false) return null;
+    if (automationEngine.isMaintenanceSuppressed(ownerChatId, alertType, nowMsArg)) return null;
+    const pending = automationEngine.raiseAlert(
+      {
+        ownerChatId,
+        deviceId: device.deviceId,
+        alertType,
+        severity,
+        dedupKey: dedupKey || `${alertType}:${device.deviceId}:${nowMsArg}`,
+        title,
+        message,
+      },
+      nowMsArg,
+    );
+    if (pending && typeof pending.catch === 'function') pending.catch(() => {});
+    return pending;
+  }
+
   const advancedRoutes = createAdvancedRoutes({
     config,
     store,
@@ -640,6 +668,18 @@ export function createTarmsBackendApp({
       nowMs,
     );
 
+    emitLifecycleAlert(
+      {
+        device,
+        alertType: 'DEVICE_PAIRED',
+        severity: 'INFO',
+        dedupKey: `paired:${device.deviceId}:${sessionId}`,
+        title: `Device Paired: ${device.deviceModel}`,
+        message: `${device.deviceModel} was paired to ${operatorLabel} after a signed challenge verification.`,
+      },
+      nowMs,
+    );
+
     return respond(
       200,
       {
@@ -785,6 +825,18 @@ export function createTarmsBackendApp({
         sessionId: pairedSession.sessionId,
         title: 'Support Session Activated',
         detail: `Session ${pairedSession.sessionId.slice(0, 10)}… active with ${reqScopes.join(', ')}.`,
+      },
+      nowMs,
+    );
+
+    emitLifecycleAlert(
+      {
+        device,
+        alertType: 'SESSION_STARTED',
+        severity: 'INFO',
+        dedupKey: `session_started:${pairedSession.sessionId}`,
+        title: `Support Session Started: ${device.deviceModel}`,
+        message: `Support session ${pairedSession.sessionId.slice(0, 10)}… started with scopes ${reqScopes.join(', ')} and expires in ${Math.round(timeoutMs / 60_000)} minutes.`,
       },
       nowMs,
     );
@@ -1010,6 +1062,18 @@ export function createTarmsBackendApp({
       },
       nowMs,
     );
+    emitLifecycleAlert(
+      {
+        device: auth.device,
+        alertType: 'SESSION_REVOKED',
+        severity: 'SECURITY_ALERT',
+        dedupKey: `session_revoked:${session.sessionId}`,
+        title: `Support Session Revoked: ${auth.device.deviceModel}`,
+        message: `Session ${session.sessionId.slice(0, 10)}… was revoked: ${session.revocationReason}.`,
+      },
+      nowMs,
+    );
+
     return respond(
       200,
       {
@@ -1129,6 +1193,18 @@ export function createTarmsBackendApp({
       },
       nowMs,
     );
+    emitLifecycleAlert(
+      {
+        device: auth.device,
+        alertType: 'DIAGNOSTIC_COMPLETED',
+        severity: 'INFO',
+        dedupKey: `diagnostic_completed:${String(body.requestId || requestId)}`,
+        title: `Diagnostic Report Received: ${auth.device.deviceModel}`,
+        message: `Owner-approved diagnostic report ${String(body.requestId || requestId).slice(0, 10)}… was received.`,
+      },
+      nowMs,
+    );
+
     return respond(200, { accepted: true, requestId: String(body.requestId || requestId), serverTimeEpochMs: nowMs, message: 'Diagnostic report stored.' }, true);
   }
 

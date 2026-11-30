@@ -92,6 +92,9 @@ data class RemoteCommandItem(
     val createdAtEpochMs: Long,
     val expiresAtEpochMs: Long,
     val resultSummary: String,
+    val completedAtEpochMs: Long? = null,
+    val expired: Boolean = false,
+    val errorCode: String = "",
 )
 
 data class AlertNotificationItem(

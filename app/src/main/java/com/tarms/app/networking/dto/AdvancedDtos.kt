@@ -223,13 +223,23 @@ data class RemoteCommandDto(
     val requiresTotp: Boolean = false,
     val requiresBiometric: Boolean = false,
     val createdAtEpochMs: Long = 0L,
+    val authorizedAtEpochMs: Long? = null,
+    val deliveredAtEpochMs: Long? = null,
+    val executedAtEpochMs: Long? = null,
     val expiresAtEpochMs: Long = 0L,
+    val expired: Boolean = false,
     val resultSummary: String = "",
+    val errorCode: String = "",
 )
 
 @Serializable
 data class CommandsListResponseDto(
     val commands: List<RemoteCommandDto> = emptyList(),
+    val total: Int = 0,
+    val returned: Int = 0,
+    val limit: Int = 0,
+    val offset: Int = 0,
+    val hasMore: Boolean = false,
 )
 
 @Serializable
@@ -276,6 +286,25 @@ data class AlertEventDto(
 @Serializable
 data class AlertsResponseDto(
     val alerts: List<AlertEventDto> = emptyList(),
+)
+
+@Serializable
+data class NotificationPreferenceDto(
+    val prefId: String = "",
+    val deviceId: String = "*",
+    val alertType: String = "ALL",
+    val enabled: Boolean = true,
+    val batteryThresholdPct: Int = 20,
+    val hysteresisPct: Int = 5,
+    val offlineGraceMs: Long = 180_000L,
+    val dailyReportEnabled: Boolean = false,
+    val weeklyReportEnabled: Boolean = false,
+    val updatedAtEpochMs: Long = 0L,
+)
+
+@Serializable
+data class NotificationPreferencesResponseDto(
+    val preferences: List<NotificationPreferenceDto> = emptyList(),
 )
 
 @Serializable

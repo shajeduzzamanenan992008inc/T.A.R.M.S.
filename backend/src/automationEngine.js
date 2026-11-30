@@ -96,19 +96,22 @@ export class AutomationEngine {
       openOffline.state = 'RESOLVED';
       openOffline.resolvedAtEpochMs = nowMs;
       this.store.persist();
-      await this.raiseAlert(
-        {
-          ownerChatId,
-          deviceId: device.deviceId,
-          alertType: 'DEVICE_RECOVERED',
-          severity: 'INFO',
-          dedupKey: `recovered:${device.deviceId}:${nowMs}`,
-          title: `${device.deviceModel} Back Online`,
-          message: `${device.deviceModel} reconnected and resumed telemetry reporting.`,
-        },
-        nowMs,
-        true,
-      );
+      const recoveredPref = this.getNotificationPref(ownerChatId, device.deviceId, 'DEVICE_RECOVERED');
+      if (recoveredPref.enabled !== false && !this.isMaintenanceSuppressed(ownerChatId, 'DEVICE_RECOVERED', nowMs)) {
+        await this.raiseAlert(
+          {
+            ownerChatId,
+            deviceId: device.deviceId,
+            alertType: 'DEVICE_RECOVERED',
+            severity: 'INFO',
+            dedupKey: `recovered:${device.deviceId}:${nowMs}`,
+            title: `${device.deviceModel} Back Online`,
+            message: `${device.deviceModel} reconnected and resumed telemetry reporting.`,
+          },
+          nowMs,
+          true,
+        );
+      }
     }
   }
 
@@ -289,20 +292,23 @@ export class AutomationEngine {
         openOffline.state = 'RESOLVED';
         openOffline.resolvedAtEpochMs = nowMs;
         this.store.persist();
-        await this.raiseAlert(
-          {
-            ownerChatId,
-            deviceId: device.deviceId,
-            alertType: 'DEVICE_RECOVERED',
-            severity: 'INFO',
-            dedupKey: `recovered:${device.deviceId}:${nowMs}`,
-            title: `Device Recovered: ${device.deviceModel}`,
-            message: `${device.deviceModel} heartbeat resumed cleanly.`,
-          },
-          nowMs,
-          true,
-        );
-        summary.recoveryAlertsRaised += 1;
+        const recoveredPref = this.getNotificationPref(ownerChatId, device.deviceId, 'DEVICE_RECOVERED');
+        if (recoveredPref.enabled !== false && !this.isMaintenanceSuppressed(ownerChatId, 'DEVICE_RECOVERED', nowMs)) {
+          await this.raiseAlert(
+            {
+              ownerChatId,
+              deviceId: device.deviceId,
+              alertType: 'DEVICE_RECOVERED',
+              severity: 'INFO',
+              dedupKey: `recovered:${device.deviceId}:${nowMs}`,
+              title: `Device Recovered: ${device.deviceModel}`,
+              message: `${device.deviceModel} heartbeat resumed cleanly.`,
+            },
+            nowMs,
+            true,
+          );
+          summary.recoveryAlertsRaised += 1;
+        }
       }
     }
 

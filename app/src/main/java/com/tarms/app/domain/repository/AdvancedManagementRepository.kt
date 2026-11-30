@@ -2,6 +2,9 @@ package com.tarms.app.domain.repository
 
 import com.tarms.app.core.common.AppResult
 import com.tarms.app.domain.model.AlertNotificationItem
+import com.tarms.app.domain.model.AlertPreferenceItem
+import com.tarms.app.domain.model.CommandHistoryPage
+import com.tarms.app.domain.model.CommandHistoryQuery
 import com.tarms.app.domain.model.DeviceGroupSummary
 import com.tarms.app.domain.model.DevicePolicyProfile
 import com.tarms.app.domain.model.InstalledAppInfo
@@ -51,6 +54,9 @@ interface AdvancedManagementRepository {
     suspend fun assignPolicyToDevice(deviceId: String, policyId: String): AppResult<Unit>
 
     suspend fun fetchCommands(deviceId: String = "", status: String = ""): AppResult<List<RemoteCommandItem>>
+
+    /** Paginated, server-filtered command history (owner-scoped by the backend). */
+    suspend fun fetchCommandHistory(query: CommandHistoryQuery = CommandHistoryQuery()): AppResult<CommandHistoryPage>
     suspend fun enqueueCommand(
         deviceId: String = "",
         sessionId: String = "",
@@ -68,6 +74,16 @@ interface AdvancedManagementRepository {
         offlineGraceSeconds: Int,
         dailyReportEnabled: Boolean,
         weeklyReportEnabled: Boolean,
+    ): AppResult<Unit>
+
+    /** Owner-wide (`deviceId = "*"`) alert preferences for every implemented alert type. */
+    suspend fun fetchAlertPreferences(): AppResult<List<AlertPreferenceItem>>
+
+    suspend fun saveAlertPreference(
+        alertType: String,
+        enabled: Boolean,
+        batteryThresholdPct: Int = 20,
+        offlineGraceMs: Long = 180_000L,
     ): AppResult<Unit>
 
     suspend fun fetchSecurityStatus(): AppResult<SecurityStatusSummary>

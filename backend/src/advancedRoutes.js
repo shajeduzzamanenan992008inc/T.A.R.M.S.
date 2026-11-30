@@ -16,6 +16,57 @@ import {
   verifyTotpCode,
 } from './security.js';
 
+const TERMINAL_COMMAND_STATES = new Set(['COMPLETED', 'REJECTED', 'CANCELLED', 'FAILED', 'EXPIRED']);
+
+const HISTORY_FIELD_ALLOWLIST = [
+  'commandId',
+  'deviceId',
+  'sessionId',
+  'commandType',
+  'source',
+  'status',
+  'requiresApproval',
+  'requiresTotp',
+  'requiresBiometric',
+  'createdAtEpochMs',
+  'authorizedAtEpochMs',
+  'deliveredAtEpochMs',
+  'executedAtEpochMs',
+  'expiresAtEpochMs',
+  'resultSummary',
+  'errorCode',
+];
+
+/**
+ * Projects a stored command into a stable, secret-safe command-history entry.
+ * Raw device payloads/results are only included when explicitly requested.
+ */
+function serializeCommandHistoryEntry(cmd, includeResult, nowMs) {
+  const raw = {
+    commandId: cmd.commandId,
+    deviceId: cmd.deviceId,
+    sessionId: cmd.sessionId || '',
+    commandType: cmd.commandType,
+    source: cmd.source || '',
+    status: cmd.status,
+    requiresApproval: Boolean(cmd.requiresApproval),
+    requiresTotp: Boolean(cmd.requiresTotp),
+    requiresBiometric: Boolean(cmd.requiresBiometric),
+    createdAtEpochMs: cmd.createdAtEpochMs,
+    authorizedAtEpochMs: cmd.authorizedAtEpochMs ?? null,
+    deliveredAtEpochMs: cmd.deliveredAtEpochMs ?? null,
+    executedAtEpochMs: cmd.executedAtEpochMs ?? null,
+    expiresAtEpochMs: cmd.expiresAtEpochMs,
+    resultSummary: redactSecrets(String(cmd.resultSummary || '')),
+    errorCode: String(cmd.errorCode || ''),
+  };
+  const entry = {};
+  for (const key of HISTORY_FIELD_ALLOWLIST) entry[key] = raw[key];
+  entry.expired = nowMs >= cmd.expiresAtEpochMs && !TERMINAL_COMMAND_STATES.has(cmd.status);
+  if (includeResult) entry.result = cmd.result ?? null;
+  return entry;
+}
+
 export function createAdvancedRoutes({
   config,
   store,
@@ -603,15 +654,46 @@ export function createAdvancedRoutes({
         return respond(200, { deactivated: true, windowId, serverTimeEpochMs: nowMs });
       }
 
-      // C2 + C4 + G5 Command Center
+      // C2 + C4 + G5 Command Center (history filtering, pagination, secret-safe projection)
       if (method === 'GET' && pathname === '/v1/commands') {
         const ownedIds = new Set(getOwnedDevices(auth.device).map((d) => d.deviceId));
         const deviceFilter = String(parsedUrl.searchParams.get('deviceId') || '').trim();
         const statusFilter = String(parsedUrl.searchParams.get('status') || '').trim().toUpperCase();
-        const commands = Object.values(store.state.commands || {})
-          .filter((c) => ownedIds.has(c.deviceId) && (!deviceFilter || c.deviceId === deviceFilter) && (!statusFilter || c.status === statusFilter))
+        const typeFilter = String(parsedUrl.searchParams.get('commandType') || '').trim().toUpperCase();
+        const fromFilter = Number(parsedUrl.searchParams.get('fromEpochMs') || 0) || 0;
+        const toFilter = Number(parsedUrl.searchParams.get('toEpochMs') || 0) || 0;
+        const includeResult = parsedUrl.searchParams.get('includeResult') === 'true';
+        const rawLimit = Number(parsedUrl.searchParams.get('limit') ?? 50);
+        const limit = Math.max(1, Math.min(200, Number.isFinite(rawLimit) ? Math.floor(rawLimit) : 50));
+        const rawOffset = Number(parsedUrl.searchParams.get('offset') ?? 0);
+        const offset = Math.max(0, Number.isFinite(rawOffset) ? Math.floor(rawOffset) : 0);
+
+        const matched = Object.values(store.state.commands || {})
+          .filter((c) => ownedIds.has(c.deviceId))
+          .filter((c) => !deviceFilter || c.deviceId === deviceFilter)
+          .filter((c) => !statusFilter || c.status === statusFilter)
+          .filter((c) => !typeFilter || c.commandType === typeFilter)
+          .filter((c) => !fromFilter || c.createdAtEpochMs >= fromFilter)
+          .filter((c) => !toFilter || c.createdAtEpochMs <= toFilter)
           .sort((a, b) => b.createdAtEpochMs - a.createdAtEpochMs);
-        return respond(200, { commands, serverTimeEpochMs: nowMs });
+
+        const commands = matched.slice(offset, offset + limit).map((c) => serializeCommandHistoryEntry(c, includeResult, nowMs));
+        return respond(200, {
+          commands,
+          total: matched.length,
+          returned: commands.length,
+          limit,
+          offset,
+          hasMore: offset + commands.length < matched.length,
+          filters: {
+            deviceId: deviceFilter || null,
+            status: statusFilter || null,
+            commandType: typeFilter || null,
+            fromEpochMs: fromFilter || null,
+            toEpochMs: toFilter || null,
+          },
+          serverTimeEpochMs: nowMs,
+        });
       }
 
       if (method === 'POST' && pathname === '/v1/commands') {
@@ -681,6 +763,27 @@ export function createAdvancedRoutes({
           nowMs,
         );
         if (!res.ok) return respond(res.status, { ...res, requestId, serverTimeEpochMs: nowMs });
+
+        if (nextStatus === 'FAILED') {
+          const failedDevice = store.state.devices[cmd.deviceId];
+          const alertOwner = failedDevice?.pairedOperatorChatId || cmd.ownerChatId || ownerChatId;
+          const pref = automationEngine.getNotificationPref(alertOwner, cmd.deviceId, 'COMMAND_FAILED');
+          if (alertOwner && pref.enabled !== false && !automationEngine.isMaintenanceSuppressed(alertOwner, 'COMMAND_FAILED', nowMs)) {
+            await automationEngine.raiseAlert(
+              {
+                ownerChatId: alertOwner,
+                deviceId: cmd.deviceId,
+                alertType: 'COMMAND_FAILED',
+                severity: 'WARNING',
+                dedupKey: `command_failed:${commandId}`,
+                title: `Command Failed: ${cmd.commandType}`,
+                message: `Command ${cmd.commandType} failed on ${failedDevice?.deviceModel || cmd.deviceId}: ${redactSecrets(String(body.errorCode || 'unknown error'))}.`,
+              },
+              nowMs,
+            );
+          }
+        }
+
         return respond(200, { command: res.command, serverTimeEpochMs: nowMs });
       }
 

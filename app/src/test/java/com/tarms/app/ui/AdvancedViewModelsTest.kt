@@ -23,6 +23,13 @@ import com.tarms.app.domain.model.TimeLimitedGrantItem
 import com.tarms.app.domain.model.TotpEnrollmentResult
 import com.tarms.app.domain.model.WebRtcIceServerConfig
 import com.tarms.app.domain.model.WebRtcSignalingState
+import com.tarms.app.domain.model.AlertPreferenceItem
+import com.tarms.app.domain.model.CommandHistoryPage
+import com.tarms.app.domain.model.CommandHistoryQuery
+import com.tarms.app.domain.model.TarmsAlertTypes
+import com.tarms.app.presentation.screens.alertpreferences.AlertPreferencesViewModel
+import com.tarms.app.presentation.screens.commandhistory.CommandHistoryViewModel
+import com.tarms.app.security.session.AuthSessionEventBus
 import com.tarms.app.domain.repository.AdvancedManagementRepository
 import com.tarms.app.domain.repository.SettingsRepository
 import com.tarms.app.presentation.screens.appinventory.AppInventoryViewModel
@@ -155,6 +162,49 @@ class AdvancedViewModelsTest {
         }
         override suspend fun assignPolicyToDevice(deviceId: String, policyId: String) = AppResult.Success(Unit)
         override suspend fun fetchCommands(deviceId: String, status: String) = AppResult.Success(commands.toList())
+
+        val historyRequests = mutableListOf<CommandHistoryQuery>()
+        val alertPreferenceOverrides = mutableMapOf<String, Boolean>()
+
+        override suspend fun fetchCommandHistory(query: CommandHistoryQuery): AppResult<CommandHistoryPage> {
+            historyRequests += query
+            val filtered = commands.filter {
+                (query.commandType.isBlank() || it.commandType == query.commandType) &&
+                    (query.status.isBlank() || it.status == query.status)
+            }
+            val page = filtered.drop(query.offset).take(query.limit)
+            return AppResult.Success(
+                CommandHistoryPage(
+                    commands = page,
+                    total = filtered.size,
+                    returned = page.size,
+                    limit = query.limit,
+                    offset = query.offset,
+                    hasMore = query.offset + page.size < filtered.size,
+                ),
+            )
+        }
+
+        override suspend fun fetchAlertPreferences(): AppResult<List<AlertPreferenceItem>> = AppResult.Success(
+            TarmsAlertTypes.entries.map { descriptor ->
+                AlertPreferenceItem(
+                    alertType = descriptor.alertType,
+                    title = descriptor.title,
+                    description = descriptor.description,
+                    enabled = alertPreferenceOverrides[descriptor.alertType] ?: true,
+                )
+            },
+        )
+
+        override suspend fun saveAlertPreference(
+            alertType: String,
+            enabled: Boolean,
+            batteryThresholdPct: Int,
+            offlineGraceMs: Long,
+        ): AppResult<Unit> {
+            alertPreferenceOverrides[alertType] = enabled
+            return AppResult.Success(Unit)
+        }
         override suspend fun enqueueCommand(deviceId: String, sessionId: String, commandType: String, autoAuthorize: Boolean): AppResult<RemoteCommandItem> {
             val c = RemoteCommandItem("cmd_${commands.size + 1}", "dev_1", "sess_1", commandType, "ANDROID", "PENDING_APPROVAL", true, false, false, 1_000L, 90_000L, "")
             commands += c
@@ -311,6 +361,98 @@ class AdvancedViewModelsTest {
         } finally {
             jobs.forEach { it.cancel() }
             store.clear()
+            runCurrent()
+        }
+    }
+
+    @Test
+    fun `CommandHistoryViewModel paginates, filters, and clears sensitive state while AlertPreferencesViewModel persists toggles`() = runTest(testDispatcher) {
+        val repo = FakeAdvancedRepo()
+        repeat(30) { index ->
+            repo.commands += RemoteCommandItem(
+                commandId = "cmd_hist_$index",
+                deviceId = "dev_1",
+                sessionId = "sess_1",
+                commandType = if (index % 2 == 0) "REFRESH_TELEMETRY" else "RUN_NETWORK_DIAGNOSTICS",
+                source = "ANDROID",
+                status = if (index % 3 == 0) "COMPLETED" else "PENDING",
+                requiresApproval = true,
+                requiresTotp = false,
+                requiresBiometric = false,
+                createdAtEpochMs = 1_000L + index,
+                expiresAtEpochMs = 999_000L,
+                resultSummary = "redacted summary $index",
+            )
+        }
+        val clock = object : TimeProvider {
+            override fun nowEpochMs(): Long = 10_000_000L
+        }
+        val authBus = AuthSessionEventBus(clock)
+        val historyVm = CommandHistoryViewModel(repo, clock, authBus)
+        val preferencesVm = AlertPreferencesViewModel(repo, authBus)
+        val jobs = listOf(
+            backgroundScope.launch { historyVm.uiState.collect() },
+            backgroundScope.launch { preferencesVm.uiState.collect() },
+        )
+        try {
+            runCurrent()
+
+            // First page only: the ViewModel must not load the whole history.
+            assertEquals(CommandHistoryQuery.DEFAULT_PAGE_SIZE, historyVm.uiState.value.commands.size)
+            assertTrue(historyVm.uiState.value.hasMore)
+            assertEquals(30, historyVm.uiState.value.total)
+
+            historyVm.loadMore()
+            runCurrent()
+            assertEquals(30, historyVm.uiState.value.commands.size)
+            assertFalse(historyVm.uiState.value.hasMore)
+            assertEquals(25, repo.historyRequests.last().offset)
+
+            // Status filter is forwarded to the server and resets pagination.
+            historyVm.onStatusFilterChange("COMPLETED")
+            runCurrent()
+            assertEquals("COMPLETED", repo.historyRequests.last().status)
+            assertEquals(0, repo.historyRequests.last().offset)
+            assertTrue(historyVm.uiState.value.commands.all { it.status == "COMPLETED" })
+
+            // Time-range filter sends a fromEpochMs derived from the injected clock.
+            historyVm.onRangeChange(com.tarms.app.presentation.screens.commandhistory.CommandHistoryRange.LAST_24_HOURS)
+            runCurrent()
+            assertEquals(10_000_000L - 86_400_000L, repo.historyRequests.last().fromEpochMs)
+
+            // Sensitive, server-derived metadata is dropped on logout/revocation.
+            historyVm.clearSensitiveState()
+            assertTrue(historyVm.uiState.value.commands.isEmpty())
+            assertEquals(0, historyVm.uiState.value.total)
+
+            assertEquals(TarmsAlertTypes.entries.size, preferencesVm.uiState.value.items.size)
+            preferencesVm.setEnabled(TarmsAlertTypes.LOW_BATTERY, false)
+            runCurrent()
+            assertEquals(false, repo.alertPreferenceOverrides[TarmsAlertTypes.LOW_BATTERY])
+            assertFalse(preferencesVm.uiState.value.items.first { it.alertType == TarmsAlertTypes.LOW_BATTERY }.enabled)
+
+            // Session invalidation must immediately drop both screens' sensitive state.
+            assertTrue(authBus.invalidate("Session revoked by owner.", "test"))
+            runCurrent()
+            assertTrue(historyVm.uiState.value.sessionInvalidated)
+            assertTrue(historyVm.uiState.value.commands.isEmpty())
+            assertTrue(preferencesVm.uiState.value.sessionInvalidated)
+            assertTrue(preferencesVm.uiState.value.items.isEmpty())
+
+            // Duplicate invalidation events are ignored (no duplicate logout).
+            assertFalse(authBus.invalidate("Duplicate.", "test"))
+
+            // After re-authentication a fresh load repopulates; nothing stale survives.
+            authBus.markAuthenticated("test")
+            historyVm.refresh()
+            runCurrent()
+            assertFalse(historyVm.uiState.value.sessionInvalidated)
+            assertTrue(historyVm.uiState.value.commands.isNotEmpty())
+
+            preferencesVm.clearSensitiveState()
+            assertTrue(preferencesVm.uiState.value.items.isEmpty())
+        } finally {
+            jobs.forEach { it.cancel() }
             runCurrent()
         }
     }

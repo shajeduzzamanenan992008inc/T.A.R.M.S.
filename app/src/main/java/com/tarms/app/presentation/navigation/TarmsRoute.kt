@@ -53,4 +53,10 @@ sealed interface TarmsRoute {
 
     @Serializable
     data object SecurityCenter : TarmsRoute
+
+    @Serializable
+    data object CommandHistory : TarmsRoute
+
+    @Serializable
+    data object AlertPreferences : TarmsRoute
 }

@@ -11,7 +11,11 @@ import androidx.fragment.app.FragmentActivity
 import androidx.compose.material3.windowsizeclass.ExperimentalMaterial3WindowSizeClassApi
 import androidx.compose.material3.windowsizeclass.calculateWindowSizeClass
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.lifecycleScope
@@ -19,8 +23,12 @@ import androidx.lifecycle.repeatOnLifecycle
 import com.tarms.app.R
 import com.tarms.app.domain.model.ThemePreference
 import com.tarms.app.domain.repository.SettingsRepository
+import com.tarms.app.domain.usecase.RevokeSessionUseCase
 import com.tarms.app.presentation.navigation.TarmsNavHost
+import com.tarms.app.presentation.navigation.TarmsRoute
+import com.tarms.app.presentation.screens.auth.SessionInvalidatedScreen
 import com.tarms.app.presentation.theme.TarmsTheme
+import com.tarms.app.security.session.AuthSessionEventBus
 import dagger.hilt.android.AndroidEntryPoint
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
@@ -31,6 +39,12 @@ class MainActivity : FragmentActivity() {
 
     @Inject
     lateinit var settingsRepository: SettingsRepository
+
+    @Inject
+    lateinit var authSessionEventBus: AuthSessionEventBus
+
+    @Inject
+    lateinit var revokeSessionUseCase: RevokeSessionUseCase
 
     private val shutdownViewModel: ShutdownViewModel by viewModels()
 
@@ -71,22 +85,48 @@ class MainActivity : FragmentActivity() {
             }
             val themePref by themeFlow.collectAsStateWithLifecycle(initialValue = ThemePreference.DARK)
             val shutdownState by shutdownViewModel.uiState.collectAsStateWithLifecycle()
+            val authState by authSessionEventBus.state.collectAsStateWithLifecycle()
             val windowSizeClass = calculateWindowSizeClass(this)
+            val coroutineScope = rememberCoroutineScope()
+            var navigationGeneration by remember { mutableStateOf(0) }
+            var startDestination by remember { mutableStateOf<TarmsRoute>(TarmsRoute.Splash) }
 
             TarmsTheme(themePreference = themePref) {
-                TarmsNavHost(
-                    widthSizeClass = windowSizeClass.widthSizeClass,
-                    shutdownState = shutdownState,
-                    onRequestShutdown = { reducedMotion ->
-                        shutdownViewModel.requestShutdown(reducedMotion = reducedMotion)
-                    },
-                    onExitApp = {
-                        shutdownViewModel.markExitDispatched()
-                        if (!isFinishing && !isDestroyed) {
-                            finish()
-                        }
-                    },
-                )
+                val invalidated = authState as? AuthSessionEventBus.State.Invalidated
+                if (invalidated != null) {
+                    SessionInvalidatedScreen(
+                        reason = invalidated.reason,
+                        onReauthenticate = {
+                            coroutineScope.launch {
+                                // Drop the rejected device/session authorization before re-pairing.
+                                // Local settings, theme and unrelated device data are preserved.
+                                revokeSessionUseCase.unpairDevice(
+                                    "Session invalidated (${invalidated.source}); re-authentication required.",
+                                )
+                                authSessionEventBus.markAuthenticated("reauthentication")
+                                startDestination = TarmsRoute.Pairing
+                                navigationGeneration += 1
+                            }
+                        },
+                    )
+                } else {
+                    key(navigationGeneration) {
+                        TarmsNavHost(
+                            widthSizeClass = windowSizeClass.widthSizeClass,
+                            startDestination = startDestination,
+                            shutdownState = shutdownState,
+                            onRequestShutdown = { reducedMotion ->
+                                shutdownViewModel.requestShutdown(reducedMotion = reducedMotion)
+                            },
+                            onExitApp = {
+                                shutdownViewModel.markExitDispatched()
+                                if (!isFinishing && !isDestroyed) {
+                                    finish()
+                                }
+                            },
+                        )
+                    }
+                }
             }
         }
     }

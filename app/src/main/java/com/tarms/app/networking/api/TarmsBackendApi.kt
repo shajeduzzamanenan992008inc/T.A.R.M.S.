@@ -38,6 +38,7 @@ import com.tarms.app.networking.dto.MaintenanceWindowsResponseDto
 import com.tarms.app.networking.dto.NetworkDiagnosticUploadRequestDto
 import com.tarms.app.networking.dto.NetworkDiagnosticsHistoryResponseDto
 import com.tarms.app.networking.dto.NotificationPrefUpdateRequestDto
+import com.tarms.app.networking.dto.NotificationPreferencesResponseDto
 import com.tarms.app.networking.dto.PairingInitiateRequestDto
 import com.tarms.app.networking.dto.PairingInitiateResponseDto
 import com.tarms.app.networking.dto.PairingVerifyRequestDto
@@ -360,6 +361,12 @@ interface TarmsBackendApi {
         @Body body: Map<String, String> = emptyMap(),
         @Header("Authorization") authorization: String,
     ): Response<Unit>
+
+    @GET
+    suspend fun getNotificationPreferences(
+        @Url url: String,
+        @Header("Authorization") authorization: String,
+    ): Response<NotificationPreferencesResponseDto>
 
     @PUT
     suspend fun updateNotificationPreferences(
