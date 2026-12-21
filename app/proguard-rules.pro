@@ -27,3 +27,15 @@
 -keepclassmembers class com.tarms.app.domain.model.** {
     *** Companion;
 }
+-keep,includedescriptorclasses class com.tarms.app.command.**$$serializer { *; }
+-keepclassmembers class com.tarms.app.command.** {
+    *** Companion;
+}
+-keep,includedescriptorclasses class com.tarms.app.security.**$$serializer { *; }
+-keepclassmembers class com.tarms.app.security.** {
+    *** Companion;
+}
+-keep,includedescriptorclasses class com.tarms.app.temporal.**$$serializer { *; }
+-keepclassmembers class com.tarms.app.temporal.** {
+    *** Companion;
+}

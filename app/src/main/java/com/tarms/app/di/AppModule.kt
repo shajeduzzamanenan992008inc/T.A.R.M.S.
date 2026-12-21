@@ -143,7 +143,11 @@ object NetworkAndConfigModule {
         validator: SecurityValidator,
     ): OkHttpClient {
         val logging = HttpLoggingInterceptor(RedactingHttpLogger(validator)).apply {
-            level = HttpLoggingInterceptor.Level.BASIC
+            level = if (com.tarms.app.BuildConfig.DEBUG) {
+                HttpLoggingInterceptor.Level.BASIC
+            } else {
+                HttpLoggingInterceptor.Level.NONE
+            }
         }
         return OkHttpClient.Builder()
             .connectTimeout(15, TimeUnit.SECONDS)

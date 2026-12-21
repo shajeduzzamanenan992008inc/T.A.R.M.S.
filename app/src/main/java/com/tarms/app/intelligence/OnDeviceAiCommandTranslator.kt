@@ -123,6 +123,12 @@ class OnDeviceAiCommandTranslator(
             )
         }
 
+        // 0b. Explicit phone call end or dialable phone number (never matches call logs/history/contacts lists).
+        val callOutcome = resolvePhoneCallIntent(norm, ::translate)
+        if (callOutcome != null) {
+            return callOutcome
+        }
+
         // 1. Accessibility UI actions (must run before generic "open"/"set" heuristics)
         if ("swipe" in tokens) {
             if (norm.numbers.size >= 4) {
@@ -514,6 +520,71 @@ class OnDeviceAiCommandTranslator(
             .trim()
     }
 
+    private fun resolvePhoneCallIntent(
+        norm: NormalizedCommand,
+        translate: (String, Map<String, String>, Float) -> CommandTranslationOutcome?,
+    ): CommandTranslationOutcome? {
+        val raw = norm.rawText.trim()
+        val lower = norm.cleanedText
+        val tokens = norm.tokens.toSet()
+
+        if (lower.contains("call log") || lower.contains("call history") || lower.contains("missed call") ||
+            tokens.any { it in setOf("contact", "contacts", "phonebook", "কন্টাক্ট") }
+        ) {
+            return null
+        }
+
+        val rawCompact = raw.replace(" ", "")
+        if (USSD_CODE_REGEX.matches(rawCompact)) {
+            return CommandTranslationOutcome.RejectedSecurity(
+                code = "USSD_CODE_BLOCKED",
+                reason = "Blocked USSD/MMI dial code for safety.",
+            )
+        }
+
+        val isEndCall = END_CALL_PHRASES.any { lower.contains(it) } ||
+            (tokens.any { it in CALL_WORDS } && tokens.any { it in END_CALL_VERBS }) ||
+            (tokens.any { it in setOf("phone", "ফোন") } && tokens.any { it in setOf("kato", "kate", "rakho", "কাটো", "রাখো", "কাটুন") })
+        val candidateNumber = extractDialableCandidate(raw)
+
+        if (isEndCall && candidateNumber == null) {
+            return translate(ACTION_END_PHONE_CALL, emptyMap(), 0.96f)
+        }
+
+        val bareNumber = com.tarms.app.control.controllers.PhoneCallController.extractBarePhoneNumber(raw)
+        if (bareNumber != null) {
+            return translate(ACTION_MAKE_PHONE_CALL, mapOf("phone_number" to bareNumber), 0.97f)
+        }
+
+        val hasCallIntent = tokens.any { it in CALL_WORDS } ||
+            lower.contains("dial ") || lower.startsWith("dial") ||
+            raw.contains("কল দাও") || raw.contains("কল করো") || raw.contains("কল কর") ||
+            raw.contains("ফোন দাও") || raw.contains("ফোন করো")
+        if (hasCallIntent) {
+            if (USSD_INLINE_REGEX.containsMatchIn(raw)) {
+                return CommandTranslationOutcome.RejectedSecurity(
+                    code = "USSD_CODE_BLOCKED",
+                    reason = "Blocked USSD/MMI dial code for safety.",
+                )
+            }
+            if (candidateNumber != null) {
+                return translate(ACTION_MAKE_PHONE_CALL, mapOf("phone_number" to candidateNumber), 0.96f)
+            }
+        }
+        return null
+    }
+
+    private fun extractDialableCandidate(raw: String): String? {
+        val ascii = com.tarms.app.control.controllers.PhoneCallController.normalizeBanglaDigits(raw)
+        for (match in DIALABLE_CANDIDATE_REGEX.findAll(ascii)) {
+            val sanitized = com.tarms.app.control.controllers.PhoneCallController.sanitizePhoneNumber(match.value)
+            if (sanitized != null && sanitized.removePrefix("+").length >= 3) {
+                return sanitized
+            }
+        }
+        return null
+    }
+
     private fun extractTextToEnter(norm: NormalizedCommand): String {
         if (norm.quotedStrings.isNotEmpty()) return norm.quotedStrings.first()
         val raw = norm.rawText.trim()
@@ -588,7 +659,21 @@ class OnDeviceAiCommandTranslator(
         const val ACTION_LIST_REMINDERS = "LIST_REMINDERS"
         const val ACTION_CANCEL_REMINDER = "CANCEL_REMINDER"
 
+        const val ACTION_MAKE_PHONE_CALL = "MAKE_PHONE_CALL"
+        const val ACTION_END_PHONE_CALL = "END_PHONE_CALL"
+
         private const val MAX_TEMPORAL_RAW_LEN = 240
+        private val CALL_WORDS = setOf("call", "dial", "kol", "কল", "ডায়াল", "ডায়াল")
+        private val END_CALL_VERBS = setOf("end", "cut", "kato", "kate", "stop", "off", "bondho", "hangup", "terminate", "drop", "কাটো", "কাটুন", "শেষ", "বন্ধ", "রাখো", "রাখুন")
+        private val END_CALL_PHRASES = listOf(
+            "end call", "call end", "hang up", "hangup", "cut call", "call cut",
+            "call kato", "call kate", "call bondho", "call off", "call stop",
+            "call shesh", "phone kato", "phone rakho", "কল কাটো", "কল কাটুন",
+            "কল শেষ", "কল বন্ধ", "ফোন কাটো", "ফোন রাখো",
+        )
+        private val USSD_CODE_REGEX = Regex("""^[*#][0-9*#]+#$""")
+        private val USSD_INLINE_REGEX = Regex("""[*#][0-9*#]+#""")
+        private val DIALABLE_CANDIDATE_REGEX = Regex("""(?<![\d+])\+?[0-9][0-9\s\-().]{2,20}[0-9](?![\d])""")
 
         private val TEMPORAL_ALARM_REGEX = Regex(
             "(\\balarms?\\b|\\bwake\\s+me\\b|অ্যালার্ম|এলার্ম|অ্যালারম)",

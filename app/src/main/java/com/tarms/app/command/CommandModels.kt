@@ -49,6 +49,57 @@ enum class SettingsSection(val label: String) {
     HOTSPOT("Hotspot & Tethering Settings"),
     DND("Do Not Disturb Settings"),
     DARK_MODE("Dark Mode / Display Settings"),
+    LOCATION("Location / GPS Settings"),
+    NFC("NFC Settings"),
+    DATA_SAVER("Data Saver Settings"),
+    NIGHT_LIGHT("Night Light / Eye Comfort Settings"),
+    VPN("VPN Settings"),
+    CAST("Cast / Screen Mirroring Settings"),
+    AUTO_SYNC("Auto Sync / Accounts Settings"),
+}
+
+enum class DeviceMode(val label: String, val directToggleSupported: Boolean) {
+    WIFI("Wi-Fi", false),
+    BLUETOOTH("Bluetooth", false),
+    FLASHLIGHT("Flashlight", true),
+    BATTERY_SAVER("Battery Saver", false),
+    AIRPLANE_MODE("Airplane Mode", false),
+    MOBILE_DATA("Mobile Data", false),
+    HOTSPOT("Hotspot & Tethering", false),
+    DND("Do Not Disturb", true),
+    SILENT("Silent Mode", true),
+    VIBRATE("Vibrate Mode", true),
+    NORMAL_RINGER("Normal Ring Mode", true),
+    DARK_MODE("Dark Mode", false),
+    AUTO_ROTATE("Auto-Rotate", true),
+    LOCATION("Location / GPS", false),
+    NFC("NFC", false),
+    DATA_SAVER("Data Saver", false),
+    NIGHT_LIGHT("Night Light / Eye Comfort", false),
+    VPN("VPN", false),
+    CAST("Cast / Screen Mirror", false),
+    AUTO_SYNC("Auto Sync", false),
+}
+
+enum class MediaControlCommand(val label: String) {
+    PLAY("Play"),
+    PAUSE("Pause"),
+    PLAY_PAUSE("Play / Pause"),
+    NEXT("Next Video / Track"),
+    PREVIOUS("Previous Video / Track"),
+    FAST_FORWARD("Fast Forward"),
+    REWIND("Rewind"),
+    STOP("Stop"),
+    NEXT_REEL("Next Reel / Short"),
+    PREVIOUS_REEL("Previous Reel / Short"),
+}
+
+enum class SocialActionType(val label: String) {
+    SUBSCRIBE("Subscribe"),
+    UNSUBSCRIBE("Unsubscribe"),
+    LIKE("Like"),
+    DISLIKE("Dislike"),
+    COMMENT("Comment"),
 }
 
 sealed interface CommandAction {
@@ -106,6 +157,14 @@ sealed interface CommandAction {
         override val actionName: String = "SET_SCREEN_TIMEOUT"
     }
 
+    data class SetDeviceMode(val mode: DeviceMode, val enabled: Boolean) : CommandAction {
+        override val actionName: String = "SET_DEVICE_MODE"
+    }
+
+    data object CheckAllModes : CommandAction {
+        override val actionName: String = "CHECK_ALL_MODES"
+    }
+
     data class OpenApp(val appQuery: String) : CommandAction {
         override val actionName: String = "OPEN_APP"
     }
@@ -120,6 +179,27 @@ sealed interface CommandAction {
 
     data class SearchApps(val appQuery: String) : CommandAction {
         override val actionName: String = "SEARCH_APPS"
+    }
+
+    data class OpenAppAndSearch(val appQuery: String, val searchQuery: String) : CommandAction {
+        override val actionName: String = "OPEN_APP_AND_SEARCH"
+    }
+
+    data class OpenUrl(val url: String) : CommandAction {
+        override val actionName: String = "OPEN_URL"
+    }
+
+    data class MediaControl(val command: MediaControlCommand) : CommandAction {
+        override val actionName: String = "MEDIA_CONTROL"
+    }
+
+    data class SocialPlatformAction(
+        val action: SocialActionType,
+        val targetUrl: String? = null,
+        val targetQuery: String? = null,
+        val commentText: String? = null,
+    ) : CommandAction {
+        override val actionName: String = "SOCIAL_PLATFORM_ACTION"
     }
 
     data class OpenPlayStore(val appQuery: String) : CommandAction {
@@ -194,6 +274,14 @@ sealed interface CommandAction {
 
     data object LockDevice : CommandAction {
         override val actionName: String = "LOCK_DEVICE"
+    }
+
+    data class MakePhoneCall(val phoneNumber: String) : CommandAction {
+        override val actionName: String = "MAKE_PHONE_CALL"
+    }
+
+    data object EndPhoneCall : CommandAction {
+        override val actionName: String = "END_PHONE_CALL"
     }
 
     data object ListInstalledApps : CommandAction {
@@ -288,10 +376,21 @@ data class TranslatedCommand(
         is CommandAction.SetBrightness -> """{"percent":$percent}"""
         is CommandAction.AdjustBrightness -> """{"direction":"${direction.name}"}"""
         is CommandAction.SetScreenTimeout -> """{"seconds":$seconds}"""
+        is CommandAction.SetDeviceMode -> """{"mode":"${mode.name}","enabled":$enabled}"""
         is CommandAction.OpenApp -> """{"app":"${jsonEscape(appQuery)}"}"""
         is CommandAction.OpenAppDetails -> """{"app":"${jsonEscape(appQuery)}"}"""
         is CommandAction.OpenAppPermissions -> """{"app":"${jsonEscape(appQuery)}"}"""
         is CommandAction.SearchApps -> """{"query":"${jsonEscape(appQuery)}"}"""
+        is CommandAction.OpenAppAndSearch -> """{"app":"${jsonEscape(appQuery)}","query":"${jsonEscape(searchQuery)}"}"""
+        is CommandAction.OpenUrl -> """{"url":"${jsonEscape(url)}"}"""
+        is CommandAction.MediaControl -> """{"command":"${command.name}"}"""
+        is CommandAction.SocialPlatformAction -> buildString {
+            append("""{"action":"${action.name}"""")
+            if (!targetUrl.isNullOrBlank()) append(""","url":"${jsonEscape(targetUrl)}"""")
+            if (!targetQuery.isNullOrBlank()) append(""","query":"${jsonEscape(targetQuery)}"""")
+            if (!commentText.isNullOrBlank()) append(""","comment":"${jsonEscape(commentText)}"""")
+            append("}")
+        }
         is CommandAction.OpenPlayStore -> """{"app":"${jsonEscape(appQuery)}"}"""
         is CommandAction.RequestUninstallApp -> """{"app":"${jsonEscape(appQuery)}"}"""
         is CommandAction.OpenSettings -> """{"section":"${section.name}"}"""
@@ -299,6 +398,7 @@ data class TranslatedCommand(
         is CommandAction.GestureLongPress -> """{"x":$x,"y":$y,"duration_ms":$durationMs}"""
         is CommandAction.GestureSwipe -> """{"x1":$x1,"y1":$y1,"x2":$x2,"y2":$y2,"duration_ms":$durationMs}"""
         is CommandAction.GestureScroll -> """{"direction":"${direction.name}"}"""
+        is CommandAction.MakePhoneCall -> """{"phone_number":"${jsonEscape(phoneNumber)}"}"""
         is CommandAction.Prohibited -> """{"category":"${jsonEscape(category)}"}"""
         is CommandAction.Ambiguous -> """{"prompt":"${jsonEscape(prompt)}"}"""
         is CommandAction.Unknown -> """{"reason":"${jsonEscape(reason)}"}"""

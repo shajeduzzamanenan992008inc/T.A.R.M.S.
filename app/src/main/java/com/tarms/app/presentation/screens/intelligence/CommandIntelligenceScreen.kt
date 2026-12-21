@@ -1,10 +1,13 @@
 package com.tarms.app.presentation.screens.intelligence
 
 import android.Manifest
+import android.app.Activity
 import android.content.Context
 import android.content.Intent
 import android.media.projection.MediaProjectionManager
+import android.net.Uri
 import android.os.Build
+import android.provider.ContactsContract
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Arrangement
@@ -42,6 +45,9 @@ import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
@@ -54,6 +60,7 @@ import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.tarms.app.R
+import com.tarms.app.control.capture.CameraLens
 import com.tarms.app.control.controllers.PendingSafUiAction
 import com.tarms.app.control.registry.ActionExecutionStatus
 import com.tarms.app.presentation.components.EmptyOrErrorStateCard
@@ -82,6 +89,10 @@ private val SAMPLE_NL_PRESETS = listOf(
     "Wi-Fi settings open koro.",
     "Installed apps show koro.",
     "Phone storage check koro.",
+    "Battery saver on",
+    "DND on",
+    "Silent mode",
+    "All modes",
     "ভলিউম ৫০% করো",
     "ব্যাটারি স্ট্যাটাস দেখাও",
 )
@@ -151,6 +162,77 @@ fun CommandIntelligenceScreen(
         viewModel.onScreenshotConsentResult(result.resultCode, result.data)
     }
 
+    var showCameraDialog by remember { mutableStateOf(false) }
+    var phoneInput by remember { mutableStateOf("") }
+    var smsBodyInput by remember { mutableStateOf("") }
+    var selectedContactLabel by remember { mutableStateOf<String?>(null) }
+    var commStatus by remember { mutableStateOf<String?>(null) }
+    var commIsError by remember { mutableStateOf(false) }
+
+    val callPhonePermissionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestPermission(),
+    ) { granted ->
+        viewModel.onCallPhonePermissionResult(granted)
+        commStatus = if (granted) {
+            "Direct calling enabled. Numbers typed in Telegram will place calls directly."
+        } else {
+            "CALL_PHONE denied. Numbers will open the Phone dialer pre-filled instead."
+        }
+        commIsError = !granted
+    }
+
+    val answerPhoneCallsPermissionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestPermission(),
+    ) { granted ->
+        viewModel.onAnswerPhoneCallsPermissionResult(granted)
+        commStatus = if (granted) {
+            "End Call permission enabled. Send 'call end' in Telegram or tap End Call."
+        } else {
+            "ANSWER_PHONE_CALLS denied. Ending calls remotely requires this permission on Android 9+."
+        }
+        commIsError = !granted
+    }
+
+    val pickContactLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.StartActivityForResult(),
+    ) { result ->
+        if (result.resultCode == Activity.RESULT_OK) {
+            val pickedUri = result.data?.data
+            if (pickedUri != null) {
+                val projection = arrayOf(
+                    ContactsContract.CommonDataKinds.Phone.DISPLAY_NAME,
+                    ContactsContract.CommonDataKinds.Phone.NUMBER,
+                )
+                runCatching {
+                    context.contentResolver.query(pickedUri, projection, null, null, null)?.use { cursor ->
+                        if (cursor.moveToFirst()) {
+                            val name = cursor.getString(0)?.trim().orEmpty()
+                            val number = cursor.getString(1)?.trim().orEmpty()
+                            if (number.isNotBlank()) phoneInput = number
+                            selectedContactLabel = when {
+                                name.isNotBlank() && number.isNotBlank() -> "$name ($number)"
+                                name.isNotBlank() -> name
+                                number.isNotBlank() -> number
+                                else -> "Contact selected"
+                            }
+                            commStatus = "Contact picked via Android Contact Picker."
+                            commIsError = false
+                        } else {
+                            commStatus = "No phone number found for the selected contact."
+                            commIsError = true
+                        }
+                    } ?: run {
+                        commStatus = "Unable to read the selected contact entry."
+                        commIsError = true
+                    }
+                }.onFailure { err ->
+                    commStatus = err.message ?: "Unable to read selected contact."
+                    commIsError = true
+                }
+            }
+        }
+    }
+
     val takePictureLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.TakePicture(),
     ) { success ->
@@ -162,12 +244,32 @@ fun CommandIntelligenceScreen(
     ) { granted ->
         viewModel.onCameraPermissionResult(granted)
         if (granted) {
-            val outUri = viewModel.prepareCameraOutputUri()
-            if (outUri != null) {
-                runCatching { takePictureLauncher.launch(outUri) }
-                    .onFailure { viewModel.reportCaptureError(it.message ?: "Unable to launch camera.") }
+            val selectedLens = state.captureState.selectedLens
+            if (viewModel.hasCamera2Lens(selectedLens) ||
+                viewModel.hasCamera2Lens(CameraLens.BACK) ||
+                viewModel.hasCamera2Lens(CameraLens.FRONT)
+            ) {
+                showCameraDialog = true
+            } else {
+                val outUri = viewModel.prepareCameraOutputUri()
+                if (outUri != null) {
+                    runCatching { takePictureLauncher.launch(outUri) }
+                        .onFailure { viewModel.reportCaptureError(it.message ?: "Unable to launch camera.") }
+                }
             }
         }
+    }
+
+    if (showCameraDialog) {
+        InAppCameraDialog(
+            initialLens = state.captureState.selectedLens,
+            hasBackCamera = state.captureState.hasBackCamera,
+            hasFrontCamera = state.captureState.hasFrontCamera,
+            onLensChanged = viewModel::selectCameraLens,
+            onPhotoCaptured = viewModel::saveCameraBytes,
+            onError = viewModel::reportCaptureError,
+            onDismiss = { showCameraDialog = false },
+        )
     }
 
     CommandIntelligenceContent(
@@ -249,15 +351,24 @@ fun CommandIntelligenceScreen(
         },
         onTakePhoto = {
             if (viewModel.hasCameraPermission()) {
-                val outUri = viewModel.prepareCameraOutputUri()
-                if (outUri != null) {
-                    runCatching { takePictureLauncher.launch(outUri) }
-                        .onFailure { viewModel.reportCaptureError(it.message ?: "Unable to launch camera.") }
+                val selectedLens = state.captureState.selectedLens
+                if (viewModel.hasCamera2Lens(selectedLens) ||
+                    viewModel.hasCamera2Lens(CameraLens.BACK) ||
+                    viewModel.hasCamera2Lens(CameraLens.FRONT)
+                ) {
+                    showCameraDialog = true
+                } else {
+                    val outUri = viewModel.prepareCameraOutputUri()
+                    if (outUri != null) {
+                        runCatching { takePictureLauncher.launch(outUri) }
+                            .onFailure { viewModel.reportCaptureError(it.message ?: "Unable to launch camera.") }
+                    }
                 }
             } else {
                 cameraPermissionLauncher.launch(Manifest.permission.CAMERA)
             }
         },
+        onSelectCameraLens = viewModel::selectCameraLens,
         onOpenCameraApp = {
             val camIntent = viewModel.buildOpenCameraIntent()
             if (camIntent != null) {
@@ -277,6 +388,109 @@ fun CommandIntelligenceScreen(
         onViewCapture = {
             viewModel.buildViewCaptureIntent()?.let { viewIntent ->
                 runCatching { context.startActivity(viewIntent) }
+            }
+        },
+        onStartMicRecording = {
+            if (state.voiceState.micPermissionGranted || state.micRecorderState.micPermissionGranted) {
+                viewModel.startMicRecording()
+            } else {
+                micPermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
+            }
+        },
+        onStopMicRecording = viewModel::stopMicRecording,
+        onTogglePlayMicClip = viewModel::togglePlayMicClip,
+        onShareMicClip = {
+            viewModel.buildShareMicClipIntent()?.let { shareIntent ->
+                runCatching {
+                    context.startActivity(Intent.createChooser(shareIntent, "Share Microphone Clip"))
+                }
+            }
+        },
+        phoneInput = phoneInput,
+        smsBodyInput = smsBodyInput,
+        selectedContactLabel = selectedContactLabel,
+        commStatus = commStatus,
+        commIsError = commIsError,
+        onPhoneInputChange = { phoneInput = it },
+        onSmsBodyInputChange = { smsBodyInput = it },
+        onClearSelectedContact = {
+            selectedContactLabel = null
+            commStatus = "Cleared selected contact."
+            commIsError = false
+        },
+        onDialPhone = {
+            val sanitized = phoneInput.filter { it.isDigit() || it == '+' || it == '*' || it == '#' }
+            val intent = Intent(Intent.ACTION_DIAL, Uri.parse("tel:$sanitized"))
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            runCatching { context.startActivity(intent) }
+                .onSuccess {
+                    commStatus = if (sanitized.isBlank()) "Opened Phone dialer." else "Opened Phone dialer for $sanitized."
+                    commIsError = false
+                }
+                .onFailure {
+                    commStatus = "No Phone dialer app is installed on this device."
+                    commIsError = true
+                }
+        },
+        onComposeSms = {
+            val sanitized = phoneInput.filter { it.isDigit() || it == '+' }
+            val intent = Intent(Intent.ACTION_SENDTO, Uri.parse("smsto:$sanitized")).apply {
+                if (smsBodyInput.isNotBlank()) putExtra("sms_body", smsBodyInput)
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+            runCatching { context.startActivity(intent) }
+                .onSuccess {
+                    commStatus = if (sanitized.isBlank()) "Opened SMS composer." else "Opened SMS composer for $sanitized."
+                    commIsError = false
+                }
+                .onFailure {
+                    commStatus = "No SMS messaging app is installed on this device."
+                    commIsError = true
+                }
+        },
+        onPickContact = {
+            val intent = Intent(Intent.ACTION_PICK, ContactsContract.CommonDataKinds.Phone.CONTENT_URI)
+            runCatching { pickContactLauncher.launch(intent) }
+                .onFailure {
+                    commStatus = "No Contacts picker app is available on this device."
+                    commIsError = true
+                }
+        },
+        onOpenContacts = {
+            val intent = Intent(Intent.ACTION_VIEW, ContactsContract.Contacts.CONTENT_URI)
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            runCatching { context.startActivity(intent) }
+                .onSuccess {
+                    commStatus = "Opened Contacts app."
+                    commIsError = false
+                }
+                .onFailure {
+                    commStatus = "No Contacts app is installed on this device."
+                    commIsError = true
+                }
+        },
+        onCallNow = {
+            val outcome = viewModel.placePhoneCall(phoneInput)
+            commStatus = outcome.message
+            commIsError = outcome.type == com.tarms.app.control.controllers.CallOutcomeType.FAILED ||
+                outcome.type == com.tarms.app.control.controllers.CallOutcomeType.INVALID_NUMBER
+        },
+        onEndCall = {
+            val outcome = viewModel.endActiveCall()
+            commStatus = outcome.message
+            commIsError = outcome.type == com.tarms.app.control.controllers.CallOutcomeType.FAILED ||
+                outcome.type == com.tarms.app.control.controllers.CallOutcomeType.PERMISSION_REQUIRED ||
+                outcome.type == com.tarms.app.control.controllers.CallOutcomeType.UNSUPPORTED
+        },
+        onRequestCallPermission = {
+            callPhonePermissionLauncher.launch(Manifest.permission.CALL_PHONE)
+        },
+        onRequestEndCallPermission = {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                answerPhoneCallsPermissionLauncher.launch(Manifest.permission.ANSWER_PHONE_CALLS)
+            } else {
+                commStatus = "Ending calls programmatically requires Android 9 (API 28) or higher."
+                commIsError = true
             }
         },
     )
@@ -318,9 +532,30 @@ fun CommandIntelligenceContent(
     onCancelTemporalFollowUp: () -> Unit = {},
     onTakeScreenshot: () -> Unit = {},
     onTakePhoto: () -> Unit = {},
+    onSelectCameraLens: (CameraLens) -> Unit = {},
     onOpenCameraApp: () -> Unit = {},
     onShareCapture: () -> Unit = {},
     onViewCapture: () -> Unit = {},
+    onStartMicRecording: () -> Unit = {},
+    onStopMicRecording: () -> Unit = {},
+    onTogglePlayMicClip: () -> Unit = {},
+    onShareMicClip: () -> Unit = {},
+    phoneInput: String = "",
+    smsBodyInput: String = "",
+    selectedContactLabel: String? = null,
+    commStatus: String? = null,
+    commIsError: Boolean = false,
+    onPhoneInputChange: (String) -> Unit = {},
+    onSmsBodyInputChange: (String) -> Unit = {},
+    onClearSelectedContact: () -> Unit = {},
+    onDialPhone: () -> Unit = {},
+    onComposeSms: () -> Unit = {},
+    onPickContact: () -> Unit = {},
+    onOpenContacts: () -> Unit = {},
+    onCallNow: () -> Unit = onDialPhone,
+    onEndCall: () -> Unit = {},
+    onRequestCallPermission: () -> Unit = {},
+    onRequestEndCallPermission: () -> Unit = {},
 ) {
     Scaffold(
         topBar = {
@@ -488,6 +723,11 @@ fun CommandIntelligenceContent(
                 onSpeakResponsesChange = onVoiceSpeakResponsesChange,
                 onContinuousModeChange = onVoiceContinuousModeChange,
                 onPreferOfflineChange = onVoicePreferOfflineChange,
+                micRecorderState = state.micRecorderState,
+                onStartMicRecording = onStartMicRecording,
+                onStopMicRecording = onStopMicRecording,
+                onTogglePlayMicClip = onTogglePlayMicClip,
+                onShareMicClip = onShareMicClip,
             )
 
             TemporalControlSection(
@@ -597,6 +837,31 @@ fun CommandIntelligenceContent(
                 onOpenCameraApp = onOpenCameraApp,
                 onShareCapture = onShareCapture,
                 onViewCapture = onViewCapture,
+                onSelectCameraLens = onSelectCameraLens,
+            )
+
+            CommunicationSection(
+                phoneInput = phoneInput,
+                smsBodyInput = smsBodyInput,
+                selectedContactLabel = selectedContactLabel,
+                statusMessage = commStatus,
+                isErrorStatus = commIsError,
+                onPhoneInputChange = onPhoneInputChange,
+                onSmsBodyInputChange = onSmsBodyInputChange,
+                onClearSelectedContact = onClearSelectedContact,
+                onDialPhone = onDialPhone,
+                onComposeSms = onComposeSms,
+                onPickContact = onPickContact,
+                onOpenContacts = onOpenContacts,
+                phoneCallState = state.phoneCallState,
+                onCallNow = onCallNow,
+                onEndCall = onEndCall,
+                onRequestCallPermission = onRequestCallPermission,
+                onRequestEndCallPermission = onRequestEndCallPermission,
+            )
+
+            DeviceModesSection(
+                onExecuteCommand = onExecuteCommand,
             )
 
             TARMSCard(modifier = Modifier.testTag("ai_control_capabilities_card")) {

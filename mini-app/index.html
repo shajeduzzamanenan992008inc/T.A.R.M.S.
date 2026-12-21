@@ -1,0 +1,159 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+  <meta name="theme-color" content="#050711" />
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' https://telegram.org; style-src 'self'; img-src 'self' data:; connect-src 'self'; base-uri 'none'; form-action 'none';" />
+  <title>T.A.R.M.S. — Telegram Mini App</title>
+  <link rel="stylesheet" href="styles.css" />
+  <script src="https://telegram.org/js/telegram-web-app.js" defer></script>
+</head>
+<body>
+  <div class="bg-grid" aria-hidden="true"></div>
+  <header class="topbar">
+    <div class="brand-lockup">
+      <img src="assets/logo.png" alt="T.A.R.M.S. Official Emblem" class="brand-logo" />
+      <div>
+        <h1>T.A.R.M.S.</h1>
+        <p class="subtitle">Intelligent Android Command Platform</p>
+      </div>
+    </div>
+    <span class="status-pill" id="connection-pill">Local Preview</span>
+  </header>
+
+  <main class="container">
+    <div class="notice-banner" role="status">
+      <strong>Local Scaffold (Not Deployed):</strong> This Mini App is ready for HTTPS hosting and
+      <code>@BotFather → /setmenubutton</code> configuration. Controls below prepare safe command payloads
+      for the authorized Telegram bot instead of simulating live device execution.
+    </div>
+
+    <nav class="tab-bar" role="tablist" aria-label="T.A.R.M.S. Sections">
+      <button class="tab active" data-tab="dashboard" role="tab" aria-selected="true">Dashboard</button>
+      <button class="tab" data-tab="ai" role="tab" aria-selected="false">AI Command</button>
+      <button class="tab" data-tab="voice" role="tab" aria-selected="false">Voice</button>
+      <button class="tab" data-tab="controls" role="tab" aria-selected="false">Controls</button>
+      <button class="tab" data-tab="tasks" role="tab" aria-selected="false">Tasks</button>
+      <button class="tab" data-tab="diagnostics" role="tab" aria-selected="false">Diagnostics</button>
+      <button class="tab" data-tab="settings" role="tab" aria-selected="false">Personalization</button>
+      <button class="tab" data-tab="help" role="tab" aria-selected="false">Help</button>
+    </nav>
+
+    <section id="panel-dashboard" class="panel active">
+      <div class="hero-card">
+        <img src="assets/tarms-welcome.png" alt="T.A.R.M.S. Welcome Artwork" class="hero-img" />
+        <div class="hero-copy">
+          <h2>Welcome to T.A.R.M.S.</h2>
+          <p>Authorized AI-powered Android control via Telegram natural-language commands.</p>
+          <p class="credit">Founder &amp; Builder: Shajeduzzaman Enan</p>
+        </div>
+      </div>
+      <div class="grid-2">
+        <article class="card">
+          <span class="label">Pipeline</span>
+          <h3>Owner-First Auth</h3>
+          <p>Chat ID verification runs strictly before AI translation or Android execution.</p>
+        </article>
+        <article class="card">
+          <span class="label">Languages</span>
+          <h3>EN · বাংলা · Banglish</h3>
+          <p>Multilingual command understanding stays isolated from private phone data.</p>
+        </article>
+      </div>
+    </section>
+
+    <section id="panel-ai" class="panel">
+      <article class="card">
+        <span class="label">AI Command Center</span>
+        <h3>Compose Authorized Command</h3>
+        <label class="sr-only" for="command-input">Command text</label>
+        <textarea id="command-input" rows="3" placeholder="e.g. Wi-Fi settings kholo, Volume 50%, 01712345678, call end"></textarea>
+        <div class="row">
+          <button class="btn-primary" id="btn-send-cmd">Send to Bot</button>
+          <button class="btn-ghost" id="btn-clear-cmd">Clear</button>
+        </div>
+        <p class="hint" id="ai-output">Commands are sent to Telegram via <code>WebApp.sendData</code> when hosted inside Telegram.</p>
+      </article>
+    </section>
+
+    <section id="panel-voice" class="panel">
+      <article class="card">
+        <span class="label">Voice Interface</span>
+        <h3>Shared Voice Pipeline</h3>
+        <div class="waveform" aria-hidden="true">
+          <span></span><span></span><span></span><span></span><span></span><span></span><span></span>
+        </div>
+        <p>Full SpeechRecognizer + TTS voice control runs inside the native T.A.R.M.S. Android app with zero covert recording.</p>
+      </article>
+    </section>
+
+    <section id="panel-controls" class="panel">
+      <div class="grid-2">
+        <button class="control-tile" data-cmd="open wifi settings">Wi-Fi Settings</button>
+        <button class="control-tile" data-cmd="open bluetooth settings">Bluetooth Settings</button>
+        <button class="control-tile" data-cmd="flashlight on">Flashlight On</button>
+        <button class="control-tile" data-cmd="flashlight off">Flashlight Off</button>
+        <button class="control-tile" data-cmd="lock phone">Lock Screen</button>
+        <button class="control-tile" data-cmd="call end">End Active Call</button>
+        <button class="control-tile" data-cmd="battery status">Battery Check</button>
+        <button class="control-tile" data-cmd="storage check">Storage Check</button>
+      </div>
+      <p class="hint" id="control-output">Tap a control to prepare its authorized bot payload.</p>
+    </section>
+
+    <section id="panel-tasks" class="panel">
+      <article class="card">
+        <span class="label">Live Task Monitor</span>
+        <h3>No Live Backend Connected</h3>
+        <p>Once paired with a hosted backend or queried via <code>/tasks</code> in Telegram chat, real execution records appear here. No fake progress percentages are shown.</p>
+      </article>
+    </section>
+
+    <section id="panel-diagnostics" class="panel">
+      <article class="card">
+        <span class="label">System Diagnostics</span>
+        <h3>Telegram WebApp Environment</h3>
+        <dl class="kv" id="diag-list"></dl>
+      </article>
+    </section>
+
+    <section id="panel-settings" class="panel">
+      <article class="card">
+        <span class="label">Personalization</span>
+        <div class="field">
+          <label for="pref-lang">Preferred Language</label>
+          <select id="pref-lang">
+            <option value="AUTO">Auto (Match Input)</option>
+            <option value="ENGLISH">English</option>
+            <option value="BANGLA">বাংলা (Bangla)</option>
+            <option value="BANGLISH">Banglish</option>
+          </select>
+        </div>
+        <div class="field toggle-row">
+          <label for="pref-motion">Reduced Motion</label>
+          <input type="checkbox" id="pref-motion" />
+        </div>
+      </article>
+    </section>
+
+    <section id="panel-help" class="panel">
+      <article class="card">
+        <span class="label">Help Center</span>
+        <h3>Supported Privacy-Safe Actions</h3>
+        <ul class="help-list">
+          <li><strong>Settings Panels:</strong> Wi-Fi, Bluetooth, Display, Sound, Battery, Storage</li>
+          <li><strong>Phone Calls:</strong> Type any 7–15 digit phone number or <code>call end</code></li>
+          <li><strong>System Tools:</strong> Flashlight, Volume, Brightness, Screen Lock, Installed Apps</li>
+          <li><strong>Blocked for Privacy:</strong> Call logs, SMS inbox, and full contact export</li>
+        </ul>
+      </article>
+    </section>
+  </main>
+
+  <footer class="footer">
+    <strong>T.A.R.M.S.</strong> · Founder &amp; Builder: Shajeduzzaman Enan
+  </footer>
+  <script src="app.js" defer></script>
+</body>
+</html>

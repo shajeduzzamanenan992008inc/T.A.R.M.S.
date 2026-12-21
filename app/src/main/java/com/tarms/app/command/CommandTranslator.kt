@@ -106,6 +106,18 @@ class LocalNaturalLanguageCommandTranslator @Inject constructor() : CommandTrans
             )
         }
 
+        // 0b. Explicit phone call end or dialable phone number (never matches call logs/history/contacts lists).
+        parsePhoneCallAction(stripped, digitNormalized, normalized, tokens)?.let { return it }
+
+        // 0c. Explicit social engagement handoff (never fakes silent clicks), safe link execution,
+        // and open-app-and-search (e.g. "youtube e funny video search koro").
+        // Evaluated before keyword-based media/device blocks so public links & searches work normally
+        // while local-data apps (gallery/sms/contacts/files) remain strictly prohibited.
+        parseSocialPlatformAction(stripped, normalized)?.let { return it }
+        parseOpenUrlAction(stripped)?.let { return it }
+        parseOpenAppAndSearchAction(stripped, normalized)?.let { return it }
+        parseMediaControlAction(normalized, tokens)?.let { return it }
+
         // 1. Reject prohibited privacy-violating requests immediately.
         detectProhibitedCategory(normalized, tokens)?.let { category ->
             return TranslatedCommand(
@@ -217,8 +229,8 @@ class LocalNaturalLanguageCommandTranslator @Inject constructor() : CommandTrans
         // 7. Flashlight / Torch (before brightness so "alo bondho koro" / "torch jalao" work accurately)
         parseFlashlightAction(normalized, tokens, number, hasOn, hasOff, hasUp, hasDown)?.let { return it }
 
-        // 8. Auto-rotation
-        if (matchesAny(tokens, ROTATE_WORDS)) {
+        // 8. Auto-rotation (guard against 'location' fuzzy-matching 'rotation')
+        if (matchesAny(tokens, ROTATE_WORDS) && tokens.none { it == "location" || it == "gps" }) {
             return when {
                 hasOn && hasOff -> TranslatedCommand(
                     CommandAction.Ambiguous("Specify 'auto rotate on' or 'auto rotate off'."),
@@ -290,6 +302,9 @@ class LocalNaturalLanguageCommandTranslator @Inject constructor() : CommandTrans
         ) {
             return TranslatedCommand(CommandAction.OpenNotifications, 0.92f, translatorEngine = "hybrid-local-v4")
         }
+
+        // 9c. Android device modes (all mode ON/OFF & live status; preserves legacy OpenSettings behavior)
+        parseDeviceModeAction(normalized, tokens, hasOn, hasOff, hasSettings)?.let { return it }
 
         // 10. Audio / Volume (media, ringtone, notification, alarm, mute/unmute)
         val explicitStream = detectExplicitAudioStream(tokens)
@@ -447,6 +462,509 @@ class LocalNaturalLanguageCommandTranslator @Inject constructor() : CommandTrans
             action = CommandAction.Unknown("Command not recognized. Send /help for supported commands (English / Bangla / Banglish)."),
             confidence = 0f,
         )
+    }
+
+    private fun parseDeviceModeAction(
+        normalized: String,
+        tokens: List<String>,
+        hasOn: Boolean,
+        hasOff: Boolean,
+        hasSettings: Boolean,
+    ): TranslatedCommand? {
+        if (normalized == "all modes" || normalized == "modes" || normalized == "mode status" ||
+            normalized == "all mode status" || normalized == "check modes" || normalized == "all mode" ||
+            normalized.contains("সব মোড") || normalized.contains("sob mode")
+        ) {
+            return TranslatedCommand(CommandAction.CheckAllModes, 0.96f)
+        }
+
+        val hasModeWord = normalized.contains("mode") || normalized.contains("মোড")
+        val targetOn = when {
+            hasOn && !hasOff -> true
+            hasOff && !hasOn -> false
+            else -> null
+        }
+
+        // Ringer modes (require "mode" word for silent/normal so bare "silent" stays audio mute)
+        if ((normalized.contains("silent") || normalized.contains("সাইলেন্ট")) && hasModeWord) {
+            return TranslatedCommand(CommandAction.SetDeviceMode(DeviceMode.SILENT, true), 0.95f)
+        }
+        if (normalized.contains("vibrate") || normalized.contains("ভাইব্রেট")) {
+            return TranslatedCommand(CommandAction.SetDeviceMode(DeviceMode.VIBRATE, true), 0.95f)
+        }
+        if ((normalized.contains("normal mode") || normalized.contains("ring mode") ||
+                normalized.contains("ringer mode") || normalized.contains("sound mode") ||
+                normalized.contains("নরমাল মোড"))
+        ) {
+            return TranslatedCommand(CommandAction.SetDeviceMode(DeviceMode.NORMAL_RINGER, true), 0.95f)
+        }
+
+        // Battery Saver / Power Saver ON or OFF (bare "battery settings" keeps OpenSettings.BATTERY)
+        if ((normalized.contains("battery saver") || normalized.contains("power saver") ||
+                normalized.contains("ব্যাটারি সেভার") || normalized.contains("পাওয়ার সেভার")) &&
+            targetOn != null
+        ) {
+            return TranslatedCommand(CommandAction.SetDeviceMode(DeviceMode.BATTERY_SAVER, targetOn), 0.95f)
+        }
+
+        // DND explicit ON/OFF (bare "do not disturb" keeps legacy OpenSettings.DND)
+        if ((normalized.contains("do not disturb") || tokens.any { it == "dnd" } ||
+                normalized.contains("বিরক্ত করবেন না")) && targetOn != null
+        ) {
+            return TranslatedCommand(CommandAction.SetDeviceMode(DeviceMode.DND, targetOn), 0.95f)
+        }
+
+        // Dark / Light mode explicit ON/OFF (bare "dark mode" keeps legacy OpenSettings.DARK_MODE)
+        if ((normalized.contains("dark mode") || normalized.contains("night mode") ||
+                normalized.contains("dark theme") || normalized.contains("ডার্ক মোড")) && targetOn != null
+        ) {
+            return TranslatedCommand(CommandAction.SetDeviceMode(DeviceMode.DARK_MODE, targetOn), 0.94f)
+        }
+        if ((normalized.contains("light mode") || normalized.contains("লাইট মোড")) && targetOn == true) {
+            return TranslatedCommand(CommandAction.SetDeviceMode(DeviceMode.DARK_MODE, false), 0.94f)
+        }
+
+        // Location / GPS
+        if (tokens.any { it == "location" || it == "gps" } || normalized.contains("লোকেশন") || normalized.contains("জিপিএস")) {
+            return if (hasSettings && targetOn == null) {
+                TranslatedCommand(CommandAction.OpenSettings(SettingsSection.LOCATION), 0.93f)
+            } else {
+                TranslatedCommand(CommandAction.SetDeviceMode(DeviceMode.LOCATION, targetOn ?: true), 0.93f)
+            }
+        }
+
+        // NFC
+        if (tokens.any { it == "nfc" } || normalized.contains("এনএফসি")) {
+            return if (hasSettings && targetOn == null) {
+                TranslatedCommand(CommandAction.OpenSettings(SettingsSection.NFC), 0.93f)
+            } else {
+                TranslatedCommand(CommandAction.SetDeviceMode(DeviceMode.NFC, targetOn ?: true), 0.93f)
+            }
+        }
+
+        // Data Saver
+        if (normalized.contains("data saver") || normalized.contains("ডাটা সেভার")) {
+            return if (hasSettings && targetOn == null) {
+                TranslatedCommand(CommandAction.OpenSettings(SettingsSection.DATA_SAVER), 0.93f)
+            } else {
+                TranslatedCommand(CommandAction.SetDeviceMode(DeviceMode.DATA_SAVER, targetOn ?: true), 0.93f)
+            }
+        }
+
+        // Night Light / Eye Comfort / Reading Mode
+        if (normalized.contains("night light") || normalized.contains("eye comfort") ||
+            normalized.contains("reading mode") || normalized.contains("blue light") ||
+            normalized.contains("নাইট লাইট") || normalized.contains("আই কমফোর্ট")
+        ) {
+            return if (hasSettings && targetOn == null) {
+                TranslatedCommand(CommandAction.OpenSettings(SettingsSection.NIGHT_LIGHT), 0.92f)
+            } else {
+                TranslatedCommand(CommandAction.SetDeviceMode(DeviceMode.NIGHT_LIGHT, targetOn ?: true), 0.92f)
+            }
+        }
+
+        // VPN
+        if (tokens.any { it == "vpn" } || normalized.contains("ভিপিএন")) {
+            return if (hasSettings && targetOn == null) {
+                TranslatedCommand(CommandAction.OpenSettings(SettingsSection.VPN), 0.92f)
+            } else {
+                TranslatedCommand(CommandAction.SetDeviceMode(DeviceMode.VPN, targetOn ?: true), 0.92f)
+            }
+        }
+
+        // Cast / Screen Mirroring
+        if (normalized.contains("screen mirror") || normalized.contains("smart view") ||
+            tokens.any { it == "cast" || it == "chromecast" } || normalized.contains("কাস্ট")
+        ) {
+            return if (hasSettings && targetOn == null) {
+                TranslatedCommand(CommandAction.OpenSettings(SettingsSection.CAST), 0.91f)
+            } else {
+                TranslatedCommand(CommandAction.SetDeviceMode(DeviceMode.CAST, targetOn ?: true), 0.91f)
+            }
+        }
+
+        // Auto Sync
+        if (normalized.contains("auto sync") || normalized.contains("autosync") ||
+            tokens.any { it == "sync" } || normalized.contains("অটো সিঙ্ক") || normalized.contains("সিঙ্ক")
+        ) {
+            return if (hasSettings && targetOn == null) {
+                TranslatedCommand(CommandAction.OpenSettings(SettingsSection.AUTO_SYNC), 0.92f)
+            } else {
+                TranslatedCommand(CommandAction.SetDeviceMode(DeviceMode.AUTO_SYNC, targetOn ?: true), 0.92f)
+            }
+        }
+
+        return null
+    }
+
+    private fun parseOpenAppAndSearchAction(rawStripped: String, normalized: String): TranslatedCommand? {
+        val raw = rawStripped.trim()
+        val hasSearchCue = normalized.contains("search") ||
+            normalized.contains("scarch") ||
+            normalized.contains("serch") ||
+            normalized.contains("khuje") ||
+            normalized.contains("khujo") ||
+            normalized.contains("সার্চ") ||
+            normalized.contains("খোঁজো") ||
+            normalized.contains("খুঁজো")
+        if (!hasSearchCue) return null
+
+        // Pattern 1: "search <query> on/in/e <app>" (e.g. "search lofi music on youtube", "search dhaka in maps")
+        val onInRegex = Regex(
+            """^(?:please\s+)?(?:search|scarch|serch)\s+(?:for\s+)?(.+?)\s+(?:on|in)\s+([A-Za-z0-9._\-\s\u0980-\u09FF]{2,35})$""",
+            RegexOption.IGNORE_CASE,
+        )
+        onInRegex.find(raw)?.let { m ->
+            val query = m.groupValues[1].trim()
+            val app = cleanSearchAppName(m.groupValues[2])
+            buildOpenAppAndSearchResult(app, query, 0.94f)?.let { return it }
+        }
+
+        // Pattern 2: "<app> open kore <query> search (koro)" / "<app> khule <query> search"
+        val openKoreRegex = Regex(
+            """^([A-Za-z0-9._\-\s\u0980-\u09FF]{2,30}?)\s+(?:open\s+kore|open\s+and|khule|খুলে)\s+(.+?)\s+(?:search|scarch|serch|khujo|khuje(?:\s+dao)?|সার্চ|খোঁজো|খুঁজো)(?:\s+(?:koro|kor|dao|করো|কর))?$""",
+            RegexOption.IGNORE_CASE,
+        )
+        openKoreRegex.find(raw)?.let { m ->
+            val app = cleanSearchAppName(m.groupValues[1])
+            val query = m.groupValues[2].trim()
+            buildOpenAppAndSearchResult(app, query, 0.95f)?.let { return it }
+        }
+
+        // Pattern 3: "<app> e/te <query> search (koro)" (e.g. "youtube e funny video search koro", "ইউটিউব এ নাটক সার্চ করো")
+        val banglishRegex = Regex(
+            """^([A-Za-z0-9._\-\s\u0980-\u09FF]{2,30}?)\s+(?:e|te|এ|তে)\s+(.+?)\s+(?:search|scarch|serch|khujo|khuje(?:\s+dao)?|সার্চ|খোঁজো|খুঁজো)(?:\s+(?:koro|kor|dao|করো|কর))?$""",
+            RegexOption.IGNORE_CASE,
+        )
+        banglishRegex.find(raw)?.let { m ->
+            val app = cleanSearchAppName(m.groupValues[1])
+            val query = m.groupValues[2].trim()
+            buildOpenAppAndSearchResult(app, query, 0.94f)?.let { return it }
+        }
+
+        // Pattern 4: "<app> search <query>" (e.g. "youtube search lofi music", "chrome search weather")
+        val prefixAppRegex = Regex(
+            """^(play\s+store|google\s+maps|youtube\s+music|youtube|yt|google|chrome|browser|maps|spotify|daraz|amazon|flipkart|github|wikipedia|reddit|facebook|fb|instagram|insta|tiktok|pinterest|telegram|twitter|bing|duckduckgo|soundcloud|ইউটিউব|গুগল|ক্রোম|ম্যাপস|প্লে\s+স্টোর)\s+(?:search|scarch|serch|সার্চ)\s+(?:for\s+)?(.+)$""",
+            RegexOption.IGNORE_CASE,
+        )
+        prefixAppRegex.find(raw)?.let { m ->
+            val app = cleanSearchAppName(m.groupValues[1])
+            val query = m.groupValues[2].trim()
+            buildOpenAppAndSearchResult(app, query, 0.94f)?.let { return it }
+        }
+
+        // Pattern 5: Bangla inflected "<app>ে <query> সার্চ করো" (e.g. "ইউটিউবে গান সার্চ করো")
+        val banglaSuffixRegex = Regex(
+            """^(ইউটিউব|গুগল|ক্রোম|ম্যাপস|ফেসবুক|ইনস্টাগ্রাম|দারাজ|স্পটিফাই)ে\s+(.+?)\s+(?:সার্চ|খোঁজো|খুঁজো)(?:\s+(?:করো|কর))?$""",
+        )
+        banglaSuffixRegex.find(raw)?.let { m ->
+            val app = cleanSearchAppName(m.groupValues[1])
+            val query = m.groupValues[2].trim()
+            buildOpenAppAndSearchResult(app, query, 0.94f)?.let { return it }
+        }
+
+        return null
+    }
+
+    private fun extractFirstUrl(raw: String): String? {
+        UNSAFE_SCHEME_REGEX.find(raw)?.let { return it.value }
+        HTTP_URL_REGEX.find(raw)?.let { match ->
+            return match.value.trimEnd('.', ',', ')', ']', ';')
+        }
+        BARE_PLATFORM_URL_REGEX.find(raw)?.let { match ->
+            val cleaned = match.value.trimEnd('.', ',', ')', ']', ';')
+            return "https://$cleaned"
+        }
+        return null
+    }
+
+    private fun parseOpenUrlAction(rawStripped: String): TranslatedCommand? {
+        val raw = rawStripped.trim()
+        val unsafeMatch = UNSAFE_SCHEME_REGEX.find(raw)
+        if (unsafeMatch != null) {
+            return TranslatedCommand(
+                action = CommandAction.Prohibited("UNSAFE_URL_SCHEME"),
+                confidence = 1f,
+                translatorEngine = "hybrid-local-v4",
+            )
+        }
+        val url = extractFirstUrl(raw) ?: return null
+        return TranslatedCommand(
+            action = CommandAction.OpenUrl(url),
+            confidence = 0.96f,
+        )
+    }
+
+    private fun parseSocialPlatformAction(rawStripped: String, normalized: String): TranslatedCommand? {
+        val raw = rawStripped.trim()
+        val url = extractFirstUrl(raw)?.takeUnless { UNSAFE_SCHEME_REGEX.containsMatchIn(it) }
+        val hasSearchCue = normalized.contains("search") ||
+            normalized.contains("scarch") ||
+            normalized.contains("serch") ||
+            normalized.contains("সার্চ")
+        if (hasSearchCue && url == null) return null
+
+        val withoutUrl = if (url != null) raw.replace(url, " ").trim() else raw
+        val lower = withoutUrl.lowercase(Locale.ROOT)
+
+        // Comment (must check before like/subscribe in case comment text contains "like" or "subscribe")
+        val commentMatch = COMMENT_COMMAND_REGEX.find(withoutUrl)
+        if (commentMatch != null) {
+            val commentText = commentMatch.groupValues.drop(1).firstOrNull { it.isNotBlank() }?.trim().orEmpty()
+            if (commentText.isNotEmpty()) {
+                return TranslatedCommand(
+                    action = CommandAction.SocialPlatformAction(
+                        action = SocialActionType.COMMENT,
+                        targetUrl = url,
+                        commentText = commentText,
+                    ),
+                    confidence = 0.92f,
+                )
+            }
+        }
+
+        // Unsubscribe (must check before subscribe because "unsubscribe" contains "subscribe")
+        if (UNSUBSCRIBE_WORD_REGEX.containsMatchIn(lower) || withoutUrl.contains("আনসাবস্ক্রাইব")) {
+            val target = extractSocialTargetQuery(withoutUrl, UNSUBSCRIBE_CLEAN_REGEX)
+            return TranslatedCommand(
+                action = CommandAction.SocialPlatformAction(
+                    action = SocialActionType.UNSUBSCRIBE,
+                    targetUrl = url,
+                    targetQuery = target,
+                ),
+                confidence = 0.93f,
+            )
+        }
+
+        // Subscribe
+        if (SUBSCRIBE_WORD_REGEX.containsMatchIn(lower) || withoutUrl.contains("সাবস্ক্রাইব")) {
+            val target = extractSocialTargetQuery(withoutUrl, SUBSCRIBE_CLEAN_REGEX)
+            return TranslatedCommand(
+                action = CommandAction.SocialPlatformAction(
+                    action = SocialActionType.SUBSCRIBE,
+                    targetUrl = url,
+                    targetQuery = target,
+                ),
+                confidence = 0.93f,
+            )
+        }
+
+        // Dislike (must check before like because "dislike" contains "like")
+        if (DISLIKE_WORD_REGEX.containsMatchIn(lower) || withoutUrl.contains("ডিসলাইক")) {
+            return TranslatedCommand(
+                action = CommandAction.SocialPlatformAction(
+                    action = SocialActionType.DISLIKE,
+                    targetUrl = url,
+                ),
+                confidence = 0.92f,
+            )
+        }
+
+        // Like (guard against conversational "I like ..." unless paired with video/reel/post/url)
+        val hasMediaOrSocialNoun = MEDIA_OR_SOCIAL_NOUN_REGEX.containsMatchIn(lower) || url != null
+        val isStandaloneLike = lower in setOf("like", "like koro", "like dao", "like it", "লাইক", "লাইক করো", "লাইক দাও")
+        if ((LIKE_WORD_REGEX.containsMatchIn(lower) || withoutUrl.contains("লাইক")) && (hasMediaOrSocialNoun || isStandaloneLike) && !lower.contains("i like ")) {
+            return TranslatedCommand(
+                action = CommandAction.SocialPlatformAction(
+                    action = SocialActionType.LIKE,
+                    targetUrl = url,
+                ),
+                confidence = 0.91f,
+            )
+        }
+
+        return null
+    }
+
+    private fun extractSocialTargetQuery(textWithoutUrl: String, cleanupRegex: Regex): String? {
+        val cleaned = textWithoutUrl
+            .replace(cleanupRegex, " ")
+            .replace(Regex("""\s+"""), " ")
+            .trim(' ', ':', ',', '.', '-', '"', '\'')
+        return cleaned.takeIf { it.length >= 2 }
+    }
+
+    private fun parseMediaControlAction(normalized: String, tokens: List<String>): TranslatedCommand? {
+        if (normalized.contains("play store") || normalized.contains("playstore")) return null
+        if (normalized.contains("screen share") || normalized.contains("screenshare")) return null
+        if (normalized.contains("emergency")) return null
+        // Never intercept personal-data read/access requests like "get my videos" or "show gallery videos".
+        if (tokens.any { it in setOf("my", "get", "show", "read", "list", "send", "export", "delete", "gallery", "photo", "photos", "album", "private", "personal") }) {
+            return null
+        }
+
+        val mentionsReelOrShort = tokens.any { it in setOf("reel", "reels", "short", "shorts", "tiktok", "রিল", "রিলস", "শর্ট", "শর্টস") }
+        val mentionsVideoOrMedia = mentionsReelOrShort ||
+            tokens.any { it in setOf("video", "vedio", "vdo", "movie", "track", "song", "music", "audio", "media", "playback", "ভিডিও", "গান", "মিডিয়া") }
+
+        val hasNext = tokens.any { it in setOf("next", "porer", "পরের", "skip") }
+        val hasPrev = tokens.any { it in setOf("previous", "prev", "ager", "আগের") }
+        if (hasNext && mentionsReelOrShort) {
+            return TranslatedCommand(CommandAction.MediaControl(MediaControlCommand.NEXT_REEL), 0.94f)
+        }
+        if (hasPrev && mentionsReelOrShort) {
+            return TranslatedCommand(CommandAction.MediaControl(MediaControlCommand.PREVIOUS_REEL), 0.94f)
+        }
+        if (hasNext && mentionsVideoOrMedia) {
+            return TranslatedCommand(CommandAction.MediaControl(MediaControlCommand.NEXT), 0.93f)
+        }
+        if (hasPrev && mentionsVideoOrMedia) {
+            return TranslatedCommand(CommandAction.MediaControl(MediaControlCommand.PREVIOUS), 0.93f)
+        }
+
+        if (normalized.contains("play pause") || normalized.contains("play/pause") || normalized.contains("pause/play") || normalized.contains("toggle video")) {
+            return TranslatedCommand(CommandAction.MediaControl(MediaControlCommand.PLAY_PAUSE), 0.94f)
+        }
+        if (tokens.any { it in setOf("pause", "thamau", "thamo", "থামাও", "পজ") }) {
+            return TranslatedCommand(CommandAction.MediaControl(MediaControlCommand.PAUSE), 0.94f)
+        }
+        if (tokens.any { it in setOf("rewind", "পেছনে") } || normalized.contains("seek back") || normalized.contains("skip back") || normalized.contains("pichone jao")) {
+            return TranslatedCommand(CommandAction.MediaControl(MediaControlCommand.REWIND), 0.93f)
+        }
+        if (normalized.contains("fast forward") || normalized.contains("seek forward") || normalized.contains("skip forward") ||
+            (tokens.contains("forward") && mentionsVideoOrMedia) || normalized.contains("samne jao") || normalized.contains("টানো")
+        ) {
+            return TranslatedCommand(CommandAction.MediaControl(MediaControlCommand.FAST_FORWARD), 0.93f)
+        }
+        if (tokens.any { it in setOf("resume", "রিজিউম") } ||
+            (tokens.any { it in setOf("play", "চালু", "চালাও", "প্লে") } && mentionsVideoOrMedia) ||
+            normalized == "play"
+        ) {
+            return TranslatedCommand(CommandAction.MediaControl(MediaControlCommand.PLAY), 0.92f)
+        }
+        if (mentionsVideoOrMedia && tokens.any { it in setOf("stop", "bondho", "বন্ধ", "স্টপ") }) {
+            return TranslatedCommand(CommandAction.MediaControl(MediaControlCommand.STOP), 0.92f)
+        }
+        return null
+    }
+
+    private fun buildOpenAppAndSearchResult(app: String, query: String, confidence: Float): TranslatedCommand? {
+        if (app.isEmpty() || query.isEmpty()) return null
+        val appLower = app.lowercase(Locale.ROOT)
+        if (appLower in PROHIBITED_LOCAL_SEARCH_APPS) return null
+        val queryLower = query.lowercase(Locale.ROOT)
+        val targetsPersonalData = PERSONAL_DATA_SEARCH_REGEX.containsMatchIn(queryLower)
+        if (targetsPersonalData) return null
+        return TranslatedCommand(CommandAction.OpenAppAndSearch(app, query), confidence)
+    }
+
+    private fun cleanSearchAppName(raw: String): String =
+        raw.trim()
+            .removeSuffix("app")
+            .removeSuffix("অ্যাপ")
+            .trim()
+            .let { candidate ->
+                when (candidate.lowercase(Locale.ROOT)) {
+                    "ইউটিউব", "yt" -> "youtube"
+                    "গুগল" -> "google"
+                    "ক্রোম" -> "chrome"
+                    "ম্যাপস" -> "maps"
+                    "প্লে স্টোর" -> "play store"
+                    "ফেসবুক", "fb" -> "facebook"
+                    "ইনস্টাগ্রাম", "insta" -> "instagram"
+                    "দারাজ" -> "daraz"
+                    "স্পটিফাই" -> "spotify"
+                    else -> candidate
+                }
+            }
+
+    private fun parsePhoneCallAction(
+        rawStripped: String,
+        digitNormalized: String,
+        normalized: String,
+        tokens: List<String>,
+    ): TranslatedCommand? {
+        // Never intercept call log/history or contacts-list requests — those must stay PROHIBITED.
+        if (matchesAny(tokens, CALL_LOG_WORDS) ||
+            normalized.contains("call log") ||
+            normalized.contains("call history") ||
+            normalized.contains("missed call") ||
+            tokens.any { it in setOf("contact", "contacts", "phonebook", "কন্টাক্ট") }
+        ) {
+            return null
+        }
+
+        // 1. Block USSD/MMI codes like *121# or *#06# explicitly when typed with call intent or bare.
+        val rawCompact = rawStripped.trim().replace(" ", "")
+        if (USSD_CODE_REGEX.matches(rawCompact)) {
+            return TranslatedCommand(
+                action = CommandAction.Prohibited("USSD/MMI Dial Code"),
+                confidence = 0.98f,
+                translatorEngine = "hybrid-local-v4",
+            )
+        }
+
+        // 2. Call end commands (English / Banglish / Bangla)
+        val isEndCallPhrase = END_CALL_EXACT_OR_SUBSTRING.any { normalized.contains(it) } ||
+            (tokens.any { it in CALL_WORDS } && tokens.any { it in END_CALL_VERBS }) ||
+            (tokens.any { it in setOf("phone", "ফোন") } && tokens.any { it in setOf("kato", "kate", "rakho", "কাটো", "রাখো", "কাটুন") })
+        if (isEndCallPhrase && extractDialableCandidate(digitNormalized) == null) {
+            return TranslatedCommand(
+                action = CommandAction.EndPhoneCall,
+                confidence = 0.96f,
+                translatorEngine = "hybrid-local-v4",
+            )
+        }
+
+        // 3. Bare phone number typed directly in Telegram (7–15 digits, optional leading '+').
+        val bareNumber = com.tarms.app.control.controllers.PhoneCallController.extractBarePhoneNumber(rawStripped)
+        if (bareNumber != null) {
+            return TranslatedCommand(
+                action = CommandAction.MakePhoneCall(bareNumber),
+                confidence = 0.97f,
+                translatorEngine = "hybrid-local-v4",
+            )
+        }
+
+        // 4. Explicit call/dial command containing a phone number (e.g., "call 01712345678", "01712345678 নম্বরে কল করো").
+        val hasCallIntent = tokens.any { it in CALL_WORDS } ||
+            normalized.contains("dial ") ||
+            normalized.startsWith("dial") ||
+            normalized.contains("ফোন দাও") ||
+            normalized.contains("ফোন করো") ||
+            normalized.contains("কল দাও") ||
+            normalized.contains("কল করো") ||
+            normalized.contains("কল কর")
+        if (hasCallIntent) {
+            // Check for embedded USSD code attempt like "call *121#"
+            if (USSD_INLINE_REGEX.containsMatchIn(rawStripped)) {
+                return TranslatedCommand(
+                    action = CommandAction.Prohibited("USSD/MMI Dial Code"),
+                    confidence = 0.98f,
+                    translatorEngine = "hybrid-local-v4",
+                )
+            }
+            val candidate = extractDialableCandidate(digitNormalized)
+            if (candidate != null) {
+                return TranslatedCommand(
+                    action = CommandAction.MakePhoneCall(candidate),
+                    confidence = 0.96f,
+                    translatorEngine = "hybrid-local-v4",
+                )
+            }
+            if (tokens.size <= 3 && !normalized.contains("log") && !normalized.contains("history")) {
+                return TranslatedCommand(
+                    action = CommandAction.Ambiguous("Send a phone number to call (e.g., '01712345678' or 'call +8801712345678'), or say 'call end' to hang up."),
+                    confidence = 0.50f,
+                    translatorEngine = "hybrid-local-v4",
+                )
+            }
+        }
+        return null
+    }
+
+    private fun extractDialableCandidate(digitNormalized: String): String? {
+        val matches = DIALABLE_CANDIDATE_REGEX.findAll(digitNormalized)
+        for (match in matches) {
+            val sanitized = com.tarms.app.control.controllers.PhoneCallController.sanitizePhoneNumber(match.value)
+            if (sanitized != null) {
+                val digitsOnly = sanitized.removePrefix("+")
+                if (digitsOnly.length >= 3) {
+                    return sanitized
+                }
+            }
+        }
+        return null
     }
 
     private fun parseTapGesture(digitNormalized: String, tokens: List<String>): TranslatedCommand? {
@@ -610,8 +1128,15 @@ class LocalNaturalLanguageCommandTranslator @Inject constructor() : CommandTrans
         val hasBrightnessContext = number != null || hasUp || hasDown ||
             tokens.any { it in setOf("brightness", "brightnes", "britness", "screen", "display", "ব্রাইটনেস", "স্ক্রিন") }
 
-        val shouldHandleAsTorch = isExplicitTorch ||
-            (hasLampWord && !hasBrightnessContext && (hasLampVerbOn || hasLampVerbOff || hasOn || hasOff))
+        val isDisplayLightMode = normalized.contains("light mode") ||
+            normalized.contains("night light") ||
+            normalized.contains("blue light") ||
+            normalized.contains("লাইট মোড") ||
+            normalized.contains("নাইট লাইট")
+        val shouldHandleAsTorch = !isDisplayLightMode && (
+            isExplicitTorch ||
+                (hasLampWord && !hasBrightnessContext && (hasLampVerbOn || hasLampVerbOff || hasOn || hasOff))
+            )
 
         if (!shouldHandleAsTorch) return null
 
@@ -821,7 +1346,8 @@ class LocalNaturalLanguageCommandTranslator @Inject constructor() : CommandTrans
         matchesAny(tokens, CONTACT_WORDS) -> "Contacts"
         matchesAny(tokens, CALL_LOG_WORDS) || normalized.contains("call log") || normalized.contains("call history") -> "Call Logs"
         matchesAny(tokens, PHOTO_VIDEO_WORDS) -> "Photos & Videos"
-        tokens.any { it !in ROTATE_WORDS && isFuzzyMatch(it, LOCATION_WORDS) } -> "Location"
+        tokens.any { it !in ROTATE_WORDS && isFuzzyMatch(it, LOCATION_WORDS) } &&
+            !isExplicitLocationModeOrSettings(normalized, tokens) -> "Location"
         matchesAny(tokens, CAMERA_WORDS) -> "Camera"
         matchesAny(tokens, MIC_WORDS) -> "Microphone"
         normalized.contains("read screen") ||
@@ -830,6 +1356,20 @@ class LocalNaturalLanguageCommandTranslator @Inject constructor() : CommandTrans
             normalized.contains("স্ক্রিন পড়") -> "Screen Contents"
         normalized.contains("personal file") || normalized.contains("private file") -> "Personal Files"
         else -> null
+    }
+
+    private fun isExplicitLocationModeOrSettings(normalized: String, tokens: List<String>): Boolean {
+        val isDataReadRequest = tokens.any {
+            it in setOf("get", "my", "track", "find", "where", "share", "send", "show", "read", "live", "current", "coordinates")
+        }
+        if (isDataReadRequest) return false
+        val isModeOrSettingsAction = matchesAny(tokens, ON_WORDS) ||
+            matchesAny(tokens, OFF_WORDS) ||
+            matchesAny(tokens, SETTINGS_WORDS) ||
+            normalized.contains("location settings") ||
+            normalized.contains("gps settings") ||
+            normalized.contains("location mode")
+        return isModeOrSettingsAction
     }
 
     private fun isHelp(normalized: String, tokens: List<String>): Boolean =
@@ -997,6 +1537,17 @@ class LocalNaturalLanguageCommandTranslator @Inject constructor() : CommandTrans
         val SMS_WORDS = setOf("sms", "message", "messages", "otp", "মেসেজ", "এসএমএস")
         val CONTACT_WORDS = setOf("contact", "contacts", "phonebook", "কন্টাক্ট", "নম্বর")
         val CALL_LOG_WORDS = setOf("calllog", "calllogs", "কললগ")
+        val CALL_WORDS = setOf("call", "dial", "kol", "কল", "ডায়াল", "ডায়াল")
+        val END_CALL_VERBS = setOf("end", "cut", "kato", "kate", "stop", "off", "bondho", "hangup", "terminate", "drop", "কাটো", "কাটুন", "শেষ", "বন্ধ", "রাখো", "রাখুন")
+        val END_CALL_EXACT_OR_SUBSTRING = listOf(
+            "end call", "call end", "hang up", "hangup", "cut call", "call cut",
+            "call kato", "call kate", "call bondho", "call off", "call stop",
+            "call shesh", "phone kato", "phone rakho", "কল কাটো", "কল কাটুন",
+            "কল শেষ", "কল বন্ধ", "ফোন কাটো", "ফোন রাখো",
+        )
+        val USSD_CODE_REGEX = Regex("""^[*#][0-9*#]+#$""")
+        val USSD_INLINE_REGEX = Regex("""[*#][0-9*#]+#""")
+        val DIALABLE_CANDIDATE_REGEX = Regex("""(?<![\d+])\+?[0-9][0-9\s\-().]{2,20}[0-9](?![\d])""")
         val PHOTO_VIDEO_WORDS = setOf("photo", "photos", "gallery", "video", "videos", "ছবি", "গ্যালারি", "ভিডিও")
         val LOCATION_WORDS = setOf("location", "gps", "লোকেশন")
         val CAMERA_WORDS = setOf("camera", "ক্যামেরা")
@@ -1105,6 +1656,41 @@ class LocalNaturalLanguageCommandTranslator @Inject constructor() : CommandTrans
             "ক্যালকুলেটর" to "calculator",
             "ম্যাপস" to "maps",
             "প্লে স্টোর" to "play store",
+        )
+
+        val PROHIBITED_LOCAL_SEARCH_APPS = setOf(
+            "sms", "message", "messages", "contact", "contacts",
+            "gallery", "photo", "photos", "camera", "mic", "microphone",
+            "call log", "call logs", "call history",
+            "file", "files", "my files", "file manager",
+            "গ্যালারি", "মেসেজ", "কন্টাক্ট", "ক্যামেরা",
+        )
+
+        val PERSONAL_DATA_SEARCH_REGEX = Regex(
+            """\b(?:my\s+(?:sms|messages?|contacts?|photos?|videos?|pictures?|files?|location|call\s+logs?|call\s+history)|personal\s+files?|private\s+files?|screen\s+contents?)\b""",
+        )
+
+        val UNSAFE_SCHEME_REGEX = Regex("""(?i)\b(?:javascript|file|content|intent|data):[^\s]*""")
+        val HTTP_URL_REGEX = Regex("""(?i)https?://[^\s<>"]+""")
+        val BARE_PLATFORM_URL_REGEX = Regex(
+            """(?i)\b(?:www\.[a-z0-9-]+(?:\.[a-z0-9-]+)+(?:/[^\s<>"]*)?|(?:youtube\.com|m\.youtube\.com|youtu\.be|music\.youtube\.com|facebook\.com|m\.facebook\.com|fb\.watch|instagram\.com|tiktok\.com|vm\.tiktok\.com|x\.com|twitter\.com|reddit\.com|vimeo\.com|twitch\.tv|dailymotion\.com|pinterest\.com|soundcloud\.com|t\.me)/[^\s<>"]*)""",
+        )
+
+        val COMMENT_COMMAND_REGEX = Regex(
+            """(?i)^(?:please\s+)?(?:(?:video|vedio|reel|reels|short|shorts|post|youtube|facebook|fb|insta|instagram|ভিডিও|পোস্ট)\s+(?:te|e|এ|তে)\s+)?(?:comment|coment|কমেন্ট)(?:\s+(?:koro|kor|dao|likho|করো|দাও|লিখো))?\s*[:\-]?\s+(.+)$""",
+        )
+        val UNSUBSCRIBE_WORD_REGEX = Regex("""(?i)\b(?:unsubscribe|unsupcribe|unsub|un-subscribe)\b""")
+        val SUBSCRIBE_WORD_REGEX = Regex("""(?i)\b(?:subscribe|supcribe|subcribe|suscribe|subscrib)\b""")
+        val DISLIKE_WORD_REGEX = Regex("""(?i)\b(?:dislike|dis-like|deslike)\b""")
+        val LIKE_WORD_REGEX = Regex("""(?i)\blike\b""")
+        val MEDIA_OR_SOCIAL_NOUN_REGEX = Regex(
+            """(?i)\b(?:video|vedio|vdo|reel|reels|short|shorts|post|channel|chanel|youtube|yt|facebook|fb|instagram|insta|tiktok|ভিডিও|রিল|পোস্ট|চ্যানেল)\b""",
+        )
+        val UNSUBSCRIBE_CLEAN_REGEX = Regex(
+            """(?i)\b(?:unsubscribe|unsupcribe|unsub|un-subscribe|from|youtube|yt|channel|chanel|koro|kor|dao|please|this|the|ta|ke|te|e)\b|আনসাবস্ক্রাইব|চ্যানেল|করো|দাও|ইউটিউব""",
+        )
+        val SUBSCRIBE_CLEAN_REGEX = Regex(
+            """(?i)\b(?:subscribe|supcribe|subcribe|suscribe|subscrib|to|youtube|yt|channel|chanel|koro|kor|dao|please|this|the|ta|ke|te|e)\b|সাবস্ক্রাইব|চ্যানেল|করো|দাও|ইউটিউব""",
         )
     }
 }

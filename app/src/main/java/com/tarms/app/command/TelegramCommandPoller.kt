@@ -1,12 +1,22 @@
 package com.tarms.app.command
 
+import android.content.Context
 import com.tarms.app.core.common.TimeProvider
 import com.tarms.app.data.preferences.TarmsPreferencesDataSource
+import com.tarms.app.domain.model.TelegramLanguagePreference
+import com.tarms.app.domain.model.TelegramResponseStyle
 import com.tarms.app.networking.api.TelegramBotApi
+import com.tarms.app.networking.dto.AnswerCallbackQueryRequestDto
+import com.tarms.app.networking.dto.EditMessageTextRequestDto
+import com.tarms.app.networking.dto.InlineKeyboardMarkupDto
 import com.tarms.app.networking.dto.SendMessageRequestDto
 import com.tarms.app.networking.dto.TelegramApiResponse
+import com.tarms.app.networking.dto.TelegramCallbackQueryDto
+import com.tarms.app.networking.dto.TelegramMessageDto
+import com.tarms.app.presentation.brand.TARMSBrandSystem
 import com.tarms.app.security.validation.SecurityValidator
 import com.tarms.app.security.vault.TelegramCredentialVault
+import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -24,6 +34,9 @@ import kotlinx.coroutines.sync.withLock
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
+import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.MultipartBody
+import okhttp3.RequestBody.Companion.toRequestBody
 import javax.inject.Inject
 import javax.inject.Singleton
 
@@ -33,6 +46,8 @@ data class PollerStatus(
     val lastPollError: String? = null,
     val commandsProcessed: Int = 0,
     val pendingRepliesCount: Int = 0,
+    val callbacksHandled: Int = 0,
+    val voiceNoticesSent: Int = 0,
 )
 
 @Serializable
@@ -44,22 +59,18 @@ internal data class PendingTelegramReply(
 )
 
 /**
- * Direct HTTPS Telegram Bot command receiver (`getUpdates` + `sendMessage`).
+ * Direct HTTPS Telegram Bot command receiver (`getUpdates`, `sendMessage`, `sendPhoto`,
+ * `editMessageText`, and `answerCallbackQuery`).
  *
- * - Accepts messages ONLY from the configured owner Chat ID stored in Android Keystore.
+ * - Accepts messages AND inline callback queries ONLY from the configured owner Chat ID stored in Keystore.
  * - Never exposes the Bot Token in logs, exceptions, or outgoing messages.
- * - Never routes command execution results back into [CommandTranslator].
- * - Persists update offset, processed command/update IDs, and pending reply deliveries
- *   in DataStore so process restarts never replay commands and transient network drops
- *   can retry replying without re-executing Android actions.
- * - Honors Telegram HTTP 429 `retry_after` responses, backs off exponentially on transient
- *   errors, and stops immediately on HTTP 401/403 or when credentials are cleared.
- *
- * Background note: polling runs while the app process is alive; Android Doze/App Standby or
- * process termination by the OS can pause polling until the app is opened again.
+ * - Routes every real device action button directly through the single existing [CommandPipeline].
+ * - Uses official welcome photo derivative (`res/raw/tarms_telegram_welcome.jpg`) with HTML/plain fallback.
+ * - Persists update offset, processed command/update IDs, and pending reply deliveries in DataStore.
+ * - Honors HTTP 429 `retry_after`, backs off exponentially on transient errors, and stops on HTTP 401/403.
  */
 @Singleton
-class TelegramCommandPoller @Inject constructor(
+class TelegramCommandPoller private constructor(
     private val telegramBotApi: TelegramBotApi,
     private val credentialVault: TelegramCredentialVault,
     private val prefs: TarmsPreferencesDataSource,
@@ -67,14 +78,67 @@ class TelegramCommandPoller @Inject constructor(
     private val securityValidator: SecurityValidator,
     private val timeProvider: TimeProvider,
     private val json: Json,
+    private val welcomePhotoLoader: () -> ByteArray?,
+    @Suppress("UNUSED_PARAMETER") constructorTag: Byte,
 ) {
+    @Inject
+    constructor(
+        @ApplicationContext context: Context,
+        telegramBotApi: TelegramBotApi,
+        credentialVault: TelegramCredentialVault,
+        prefs: TarmsPreferencesDataSource,
+        commandPipeline: CommandPipeline,
+        securityValidator: SecurityValidator,
+        timeProvider: TimeProvider,
+        json: Json,
+    ) : this(
+        telegramBotApi = telegramBotApi,
+        credentialVault = credentialVault,
+        prefs = prefs,
+        commandPipeline = commandPipeline,
+        securityValidator = securityValidator,
+        timeProvider = timeProvider,
+        json = json,
+        welcomePhotoLoader = {
+            runCatching {
+                context.resources.openRawResource(TARMSBrandSystem.telegramWelcomePhotoRes).use { it.readBytes() }
+            }.getOrNull()
+        },
+        constructorTag = 0,
+    )
+
+    /**
+     * Backwards-compatible 7-arg constructor for unit and Robolectric tests.
+     */
+    constructor(
+        telegramBotApi: TelegramBotApi,
+        credentialVault: TelegramCredentialVault,
+        prefs: TarmsPreferencesDataSource,
+        commandPipeline: CommandPipeline,
+        securityValidator: SecurityValidator,
+        timeProvider: TimeProvider,
+        json: Json,
+    ) : this(
+        telegramBotApi = telegramBotApi,
+        credentialVault = credentialVault,
+        prefs = prefs,
+        commandPipeline = commandPipeline,
+        securityValidator = securityValidator,
+        timeProvider = timeProvider,
+        json = json,
+        welcomePhotoLoader = { null },
+        constructorTag = 0,
+    )
+
     internal var telegramApiBaseUrl: String = DEFAULT_TELEGRAM_API_BASE_URL
     internal var pollIntervalMs: Long = 2_000L
     internal var maxBackoffMs: Long = 30_000L
+    internal var customWelcomePhotoLoaderForTest: (() -> ByteArray?)? = null
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private var pollingJob: Job? = null
     private val stateMutex = Mutex()
+    private val handledCallbackIds = LinkedHashSet<String>()
     private var hydrated = false
 
     private val statusFlow = MutableStateFlow(PollerStatus())
@@ -153,6 +217,7 @@ class TelegramCommandPoller @Inject constructor(
                 offset = nextOffset,
                 timeoutSeconds = 0,
                 limit = 20,
+                allowedUpdates = ALLOWED_UPDATES_JSON,
             )
             val body = response.body()
             if (!response.isSuccessful || body == null || !body.ok) {
@@ -179,42 +244,18 @@ class TelegramCommandPoller @Inject constructor(
             val updates = body.result.orEmpty().sortedBy { it.updateId }
             var processed = 0
             for (update in updates) {
+                val callback = update.callbackQuery
                 val msg = update.message
-                val text = msg?.text?.trim().orEmpty()
-                if (msg != null && text.isNotEmpty()) {
-                    val senderChatId = msg.chat.id.toString()
-                    val commandId = "tg-${update.updateId}-${msg.messageId}"
-                    val incoming = IncomingTelegramCommand(
-                        commandId = commandId,
-                        telegramUpdateId = update.updateId,
-                        senderChatId = senderChatId,
-                        text = text,
-                        receivedAtEpochMs = timeProvider.nowEpochMs(),
-                    )
-
-                    val record = commandPipeline.process(
-                        command = incoming,
-                        authorizedChatId = ownerChatId,
-                        isTelegramConnected = true,
-                        onProcessed = { cmdId, updId ->
-                            prefs.recordTelegramProcessedCommand(cmdId, updId)
-                        },
-                        responseSender = { targetChatId, replyText ->
-                            val delivered = sendTelegramReply(base, token, targetChatId, replyText)
-                            if (!delivered) {
-                                enqueuePendingReply(
-                                    PendingTelegramReply(
-                                        id = commandId,
-                                        chatId = targetChatId,
-                                        text = securityValidator.redactSecrets(replyText).take(MAX_TELEGRAM_MESSAGE_LENGTH),
-                                        attempts = 1,
-                                    ),
-                                )
-                            }
-                        },
-                    )
-                    if (record.status != CommandStatus.CANCELLED) {
-                        processed++
+                when {
+                    callback != null -> {
+                        if (handleCallbackQuery(base, token, ownerChatId, callback, update.updateId)) {
+                            processed++
+                        }
+                    }
+                    msg != null -> {
+                        if (handleIncomingMessage(base, token, ownerChatId, msg, update.updateId)) {
+                            processed++
+                        }
                     }
                 }
 
@@ -240,6 +281,446 @@ class TelegramCommandPoller @Inject constructor(
             statusFlow.value = statusFlow.value.copy(lastPollError = safeError)
             PollResult(succeeded = false, error = safeError)
         }
+    }
+
+    private suspend fun handleIncomingMessage(
+        base: String,
+        token: String,
+        ownerChatId: String,
+        msg: TelegramMessageDto,
+        updateId: Long,
+    ): Boolean {
+        val senderChatId = msg.chat.id.toString()
+        val voice = msg.voice
+        val text = msg.text?.trim().orEmpty()
+
+        // Voice notes: enforce strict owner auth before sending honest notice (never record covertly).
+        if (voice != null && text.isEmpty()) {
+            if (!isAuthorizedChatId(senderChatId, ownerChatId)) {
+                return false
+            }
+            val notice = TelegramMessageTemplates.voiceMessageReceivedNotice(voice.duration)
+            val sent = sendRenderedMessage(base, token, ownerChatId, notice)
+            if (sent) {
+                statusFlow.value = statusFlow.value.copy(voiceNoticesSent = statusFlow.value.voiceNoticesSent + 1)
+            }
+            return sent
+        }
+
+        if (text.isEmpty()) return false
+
+        // Slash UI navigation shortcuts (strictly owner-gated first!).
+        if (text.startsWith("/")) {
+            val cmdToken = text.split(Regex("\\s+")).first().substringBefore('@').lowercase()
+            if (cmdToken in UI_NAVIGATION_COMMANDS) {
+                if (!isAuthorizedChatId(senderChatId, ownerChatId)) {
+                    return false
+                }
+                val settings = prefs.settingsFlow.first()
+                return handleNavigationCommand(
+                    base = base,
+                    token = token,
+                    ownerChatId = ownerChatId,
+                    cmdToken = cmdToken,
+                    language = settings.telegramLanguage,
+                    style = settings.telegramResponseStyle,
+                )
+            }
+        }
+
+        // Standard natural-language command path (single authoritative CommandPipeline).
+        val settings = prefs.settingsFlow.first()
+        val commandId = "tg-$updateId-${msg.messageId}"
+        val incoming = IncomingTelegramCommand(
+            commandId = commandId,
+            telegramUpdateId = updateId,
+            senderChatId = senderChatId,
+            text = text,
+            receivedAtEpochMs = timeProvider.nowEpochMs(),
+        )
+        val record = commandPipeline.process(
+            command = incoming,
+            authorizedChatId = ownerChatId,
+            isTelegramConnected = true,
+            onProcessed = { cmdId, updId ->
+                prefs.recordTelegramProcessedCommand(cmdId, updId)
+            },
+            responseSender = { targetChatId, _ ->
+                // Send formatted branded result using real execution record & user style preference.
+                val latest = commandPipeline.executionHistory.value.firstOrNull { it.commandId == commandId }
+                val rendered = if (latest != null) {
+                    TelegramMessageTemplates.commandResult(latest, settings.telegramResponseStyle)
+                } else {
+                    TelegramRenderedMessage(
+                        textHtml = TelegramMessageTemplates.escapeHtml(securityValidator.redactSecrets(text)),
+                        plainFallback = securityValidator.redactSecrets(text),
+                    )
+                }
+                val delivered = sendRenderedMessage(base, token, targetChatId, rendered)
+                if (!delivered) {
+                    enqueuePendingReply(
+                        PendingTelegramReply(
+                            id = commandId,
+                            chatId = targetChatId,
+                            text = securityValidator.redactSecrets(rendered.plainFallback).take(MAX_TELEGRAM_MESSAGE_LENGTH),
+                            attempts = 1,
+                        ),
+                    )
+                }
+            },
+        )
+        return record.status != CommandStatus.CANCELLED
+    }
+
+    private suspend fun handleNavigationCommand(
+        base: String,
+        token: String,
+        ownerChatId: String,
+        cmdToken: String,
+        language: TelegramLanguagePreference,
+        style: TelegramResponseStyle,
+    ): Boolean {
+        val currentStatus = statusFlow.value
+        val rendered = when (cmdToken) {
+            "/start", "/welcome" -> {
+                val welcome = TelegramMessageTemplates.welcome(
+                    connected = true,
+                    language = language,
+                    commandsProcessed = currentStatus.commandsProcessed,
+                    pendingReplies = currentStatus.pendingRepliesCount,
+                )
+                if (trySendWelcomePhoto(base, token, ownerChatId, welcome)) {
+                    return true
+                }
+                welcome
+            }
+            "/menu" -> TelegramMessageTemplates.welcome(
+                connected = true,
+                language = language,
+                commandsProcessed = currentStatus.commandsProcessed,
+                pendingReplies = currentStatus.pendingRepliesCount,
+            )
+            "/controls" -> TelegramMessageTemplates.androidControls()
+            "/voice" -> TelegramMessageTemplates.voiceIntelligenceInfo(language)
+            "/tasks" -> TelegramMessageTemplates.taskMonitor(commandPipeline.executionHistory.value, currentStatus)
+            "/status" -> TelegramMessageTemplates.systemStatus(true, currentStatus, language, style)
+            "/lang" -> TelegramMessageTemplates.languageMenu(language)
+            "/settings" -> TelegramMessageTemplates.settingsMenu(language, style)
+            "/help" -> TelegramMessageTemplates.helpGuide()
+            else -> return false
+        }
+        return sendRenderedMessage(base, token, ownerChatId, rendered)
+    }
+
+    private suspend fun handleCallbackQuery(
+        base: String,
+        token: String,
+        ownerChatId: String,
+        cb: TelegramCallbackQueryDto,
+        updateId: Long,
+    ): Boolean {
+        val cbId = cb.id
+        if (cbId.isBlank()) return false
+
+        // Strictly authorize BEFORE answering or running any action!
+        val fromId = cb.from.id.toString()
+        val msgChatId = cb.message?.chat?.id?.toString()
+        val fromAuthorized = isAuthorizedChatId(fromId, ownerChatId)
+        val chatAuthorized = msgChatId == null || isAuthorizedChatId(msgChatId, ownerChatId)
+        if (!fromAuthorized || !chatAuthorized) {
+            answerCallback(base, token, cbId, "Unauthorized operator.", showAlert = true)
+            return false
+        }
+
+        // Bounded callback deduplication.
+        if (!recordCallbackHandled(cbId)) {
+            answerCallback(base, token, cbId, "Already handled.")
+            return false
+        }
+
+        val data = cb.data?.trim().orEmpty()
+        val messageId = cb.message?.messageId
+        val settings = prefs.settingsFlow.first()
+        var language = settings.telegramLanguage
+        var style = settings.telegramResponseStyle
+        var toast = "Updated"
+
+        // Preference updates (DataStore-backed, real state!)
+        when (data) {
+            TelegramMessageTemplates.CB_SET_LANG_AUTO -> {
+                language = TelegramLanguagePreference.AUTO
+                prefs.setTelegramLanguagePreference(language)
+                toast = "Language: Auto"
+            }
+            TelegramMessageTemplates.CB_SET_LANG_EN -> {
+                language = TelegramLanguagePreference.ENGLISH
+                prefs.setTelegramLanguagePreference(language)
+                toast = "Language: English"
+            }
+            TelegramMessageTemplates.CB_SET_LANG_BN -> {
+                language = TelegramLanguagePreference.BANGLA
+                prefs.setTelegramLanguagePreference(language)
+                toast = "ভাষা: বাংলা"
+            }
+            TelegramMessageTemplates.CB_SET_LANG_BANGLISH -> {
+                language = TelegramLanguagePreference.BANGLISH
+                prefs.setTelegramLanguagePreference(language)
+                toast = "Language: Banglish"
+            }
+            TelegramMessageTemplates.CB_SET_STYLE_EXEC -> {
+                style = TelegramResponseStyle.EXECUTIVE
+                prefs.setTelegramResponseStyle(style)
+                toast = "Style: Executive"
+            }
+            TelegramMessageTemplates.CB_SET_STYLE_CONCISE -> {
+                style = TelegramResponseStyle.CONCISE
+                prefs.setTelegramResponseStyle(style)
+                toast = "Style: Concise"
+            }
+            TelegramMessageTemplates.CB_SET_STYLE_TECH -> {
+                style = TelegramResponseStyle.TECHNICAL
+                prefs.setTelegramResponseStyle(style)
+                toast = "Style: Technical"
+            }
+        }
+
+        // Real device action buttons route directly through the existing CommandPipeline!
+        val mappedNaturalCommand = mapCallbackToCommand(data)
+        if (mappedNaturalCommand != null) {
+            answerCallback(base, token, cbId, "Executing…")
+            val commandId = "tg-cb-$updateId-${cbId.take(12)}"
+            val record = commandPipeline.process(
+                command = IncomingTelegramCommand(
+                    commandId = commandId,
+                    telegramUpdateId = updateId,
+                    senderChatId = fromId,
+                    text = mappedNaturalCommand,
+                    receivedAtEpochMs = timeProvider.nowEpochMs(),
+                ),
+                authorizedChatId = ownerChatId,
+                isTelegramConnected = true,
+                onProcessed = { cmdId, updId -> prefs.recordTelegramProcessedCommand(cmdId, updId) },
+                responseSender = { targetChatId, _ ->
+                    val latest = commandPipeline.executionHistory.value.firstOrNull { it.commandId == commandId }
+                    if (latest != null) {
+                        val rendered = TelegramMessageTemplates.commandResult(latest, style)
+                        sendRenderedMessage(base, token, targetChatId, rendered)
+                    }
+                },
+            )
+            statusFlow.value = statusFlow.value.copy(callbacksHandled = statusFlow.value.callbacksHandled + 1)
+            return record.status != CommandStatus.CANCELLED
+        }
+
+        // UI navigation & preference views (prefer editing existing message to avoid chat flooding).
+        val currentStatus = statusFlow.value
+        val rendered = when (data) {
+            TelegramMessageTemplates.CB_HOME -> TelegramMessageTemplates.welcome(
+                connected = true,
+                language = language,
+                commandsProcessed = currentStatus.commandsProcessed,
+                pendingReplies = currentStatus.pendingRepliesCount,
+            )
+            TelegramMessageTemplates.CB_AI_CENTER -> TelegramMessageTemplates.aiCommandCenter(language)
+            TelegramMessageTemplates.CB_CONTROLS -> TelegramMessageTemplates.androidControls()
+            TelegramMessageTemplates.CB_VOICE -> TelegramMessageTemplates.voiceIntelligenceInfo(language)
+            TelegramMessageTemplates.CB_TASKS, TelegramMessageTemplates.CB_HISTORY ->
+                TelegramMessageTemplates.taskMonitor(commandPipeline.executionHistory.value, currentStatus)
+            TelegramMessageTemplates.CB_STATUS, TelegramMessageTemplates.CB_DIAG ->
+                TelegramMessageTemplates.systemStatus(true, currentStatus, language, style)
+            TelegramMessageTemplates.CB_LANG_MENU,
+            TelegramMessageTemplates.CB_SET_LANG_AUTO,
+            TelegramMessageTemplates.CB_SET_LANG_EN,
+            TelegramMessageTemplates.CB_SET_LANG_BN,
+            TelegramMessageTemplates.CB_SET_LANG_BANGLISH,
+            -> TelegramMessageTemplates.languageMenu(language)
+            TelegramMessageTemplates.CB_STYLE_MENU,
+            TelegramMessageTemplates.CB_SET_STYLE_EXEC,
+            TelegramMessageTemplates.CB_SET_STYLE_CONCISE,
+            TelegramMessageTemplates.CB_SET_STYLE_TECH,
+            -> TelegramMessageTemplates.responseStyleMenu(style)
+            TelegramMessageTemplates.CB_SETTINGS -> TelegramMessageTemplates.settingsMenu(language, style)
+            TelegramMessageTemplates.CB_DISCONNECT_PROMPT -> TelegramMessageTemplates.disconnectConfirmation()
+            TelegramMessageTemplates.CB_HELP -> TelegramMessageTemplates.helpGuide()
+            TelegramMessageTemplates.CB_PERMS -> TelegramMessageTemplates.systemStatus(true, currentStatus, language, style)
+            else -> {
+                answerCallback(base, token, cbId, "Unsupported menu action.")
+                return false
+            }
+        }
+
+        answerCallback(base, token, cbId, toast)
+        val delivered = if (messageId != null && messageId > 0L) {
+            editRenderedMessage(base, token, ownerChatId, messageId, rendered) ||
+                sendRenderedMessage(base, token, ownerChatId, rendered)
+        } else {
+            sendRenderedMessage(base, token, ownerChatId, rendered)
+        }
+        if (delivered) {
+            statusFlow.value = statusFlow.value.copy(callbacksHandled = statusFlow.value.callbacksHandled + 1)
+        }
+        return delivered
+    }
+
+    private fun mapCallbackToCommand(callbackData: String): String? = when (callbackData) {
+        TelegramMessageTemplates.CB_ACT_WIFI -> "open wifi settings"
+        TelegramMessageTemplates.CB_ACT_BT -> "open bluetooth settings"
+        TelegramMessageTemplates.CB_ACT_FLASH_ON -> "flashlight on"
+        TelegramMessageTemplates.CB_ACT_FLASH_OFF -> "flashlight off"
+        TelegramMessageTemplates.CB_ACT_LOCK -> "lock phone"
+        TelegramMessageTemplates.CB_ACT_CALL_END -> "call end"
+        TelegramMessageTemplates.CB_ACT_BATTERY -> "battery status"
+        TelegramMessageTemplates.CB_ACT_STORAGE -> "storage check"
+        TelegramMessageTemplates.CB_ACT_APPS -> "list installed apps"
+        TelegramMessageTemplates.CB_ACT_DIAG -> "diagnostics"
+        TelegramMessageTemplates.CB_ACT_PERMS -> "permissions check"
+        TelegramMessageTemplates.CB_ACT_CONN -> "connection status"
+        TelegramMessageTemplates.CB_ACT_STOP -> "emergency stop"
+        TelegramMessageTemplates.CB_DISCONNECT_CONFIRM -> "disconnect"
+        else -> null
+    }
+
+    private fun isAuthorizedChatId(candidate: String, expected: String): Boolean {
+        val a = candidate.trim()
+        val b = expected.trim()
+        if (a.isEmpty() || b.isEmpty()) return false
+        return java.security.MessageDigest.isEqual(
+            a.toByteArray(Charsets.UTF_8),
+            b.toByteArray(Charsets.UTF_8),
+        )
+    }
+
+    private fun recordCallbackHandled(cbId: String): Boolean {
+        synchronized(handledCallbackIds) {
+            if (!handledCallbackIds.add(cbId)) return false
+            if (handledCallbackIds.size > MAX_HANDLED_CALLBACK_IDS) {
+                val oldest = handledCallbackIds.iterator().next()
+                handledCallbackIds.remove(oldest)
+            }
+            return true
+        }
+    }
+
+    private suspend fun trySendWelcomePhoto(
+        baseUrl: String,
+        botToken: String,
+        chatId: String,
+        rendered: TelegramRenderedMessage,
+    ): Boolean {
+        val loader = customWelcomePhotoLoaderForTest ?: welcomePhotoLoader
+        val bytes = loader() ?: return false
+        if (!TARMSBrandSystem.isWelcomePhotoSizeSafe(bytes.size.toLong())) return false
+        val safeCaption = securityValidator.redactSecrets(rendered.photoCaptionHtml ?: rendered.textHtml)
+            .take(TelegramMessageTemplates.TELEGRAM_CAPTION_MAX)
+        val markupJson = rendered.replyMarkup?.let { json.encodeToString(InlineKeyboardMarkupDto.serializer(), it) }
+        return try {
+            val part = MultipartBody.Part.createFormData(
+                name = "photo",
+                filename = TARMSBrandSystem.WELCOME_PHOTO_FILENAME,
+                body = bytes.toRequestBody(TARMSBrandSystem.WELCOME_PHOTO_MIME.toMediaType()),
+            )
+            val response = telegramBotApi.sendPhoto(
+                url = "$baseUrl/bot$botToken/sendPhoto",
+                chatId = chatId.toRequestBody("text/plain".toMediaType()),
+                photo = part,
+                caption = safeCaption.toRequestBody("text/plain".toMediaType()),
+                parseMode = rendered.parseMode.toRequestBody("text/plain".toMediaType()),
+                replyMarkupJson = markupJson?.toRequestBody("text/plain".toMediaType()),
+            )
+            response.isSuccessful && response.body()?.ok == true
+        } catch (c: CancellationException) {
+            throw c
+        } catch (_: Exception) {
+            false
+        }
+    }
+
+    private suspend fun editRenderedMessage(
+        baseUrl: String,
+        botToken: String,
+        chatId: String,
+        messageId: Long,
+        rendered: TelegramRenderedMessage,
+    ): Boolean {
+        val safeHtml = securityValidator.redactSecrets(rendered.textHtml).take(MAX_TELEGRAM_MESSAGE_LENGTH)
+        return try {
+            val response = telegramBotApi.editMessageText(
+                url = "$baseUrl/bot$botToken/editMessageText",
+                request = EditMessageTextRequestDto(
+                    chatId = chatId,
+                    messageId = messageId,
+                    text = safeHtml,
+                    parseMode = rendered.parseMode,
+                    replyMarkup = rendered.replyMarkup,
+                    disableWebPagePreview = true,
+                ),
+            )
+            response.isSuccessful && response.body()?.ok == true
+        } catch (c: CancellationException) {
+            throw c
+        } catch (_: Exception) {
+            false
+        }
+    }
+
+    private suspend fun answerCallback(
+        baseUrl: String,
+        botToken: String,
+        callbackQueryId: String,
+        text: String? = null,
+        showAlert: Boolean = false,
+    ) {
+        try {
+            telegramBotApi.answerCallbackQuery(
+                url = "$baseUrl/bot$botToken/answerCallbackQuery",
+                request = AnswerCallbackQueryRequestDto(
+                    callbackQueryId = callbackQueryId,
+                    text = text?.take(180),
+                    showAlert = showAlert,
+                ),
+            )
+        } catch (c: CancellationException) {
+            throw c
+        } catch (_: Exception) {
+            // Best-effort toast acknowledgement.
+        }
+    }
+
+    private suspend fun sendRenderedMessage(
+        baseUrl: String,
+        botToken: String,
+        chatId: String,
+        rendered: TelegramRenderedMessage,
+    ): Boolean {
+        val safeHtml = securityValidator.redactSecrets(rendered.textHtml).take(MAX_TELEGRAM_MESSAGE_LENGTH)
+        var shouldFallbackPlain = false
+        val htmlSent = try {
+            val response = telegramBotApi.sendMessage(
+                url = "$baseUrl/bot$botToken/sendMessage",
+                request = SendMessageRequestDto(
+                    chatId = chatId,
+                    text = safeHtml,
+                    parseMode = rendered.parseMode,
+                    replyMarkup = rendered.replyMarkup,
+                    disableWebPagePreview = true,
+                ),
+            )
+            if (response.isSuccessful && response.body()?.ok == true) {
+                true
+            } else {
+                // Fall back to plain text only when Telegram rejects HTML formatting (HTTP 400).
+                shouldFallbackPlain = response.code() == 400
+                false
+            }
+        } catch (c: CancellationException) {
+            throw c
+        } catch (_: Exception) {
+            false
+        }
+        if (htmlSent) return true
+        if (!shouldFallbackPlain) return false
+
+        return sendTelegramReply(baseUrl, botToken, chatId, rendered.plainFallback)
     }
 
     private suspend fun ensureHydrated() = stateMutex.withLock {
@@ -348,6 +829,8 @@ class TelegramCommandPoller @Inject constructor(
         if (!metadata.isConnected || creds == null || creds.botToken.isBlank() || creds.chatId.isBlank()) {
             return false
         }
+        val settings = prefs.settingsFlow.first()
+        if (!settings.telegramNotificationsEnabled) return false
         val base = telegramApiBaseUrl.trimEnd('/')
         val ownerChatId = creds.chatId.trim()
         return sendTelegramReply(base, creds.botToken, ownerChatId, message)
@@ -360,9 +843,23 @@ class TelegramCommandPoller @Inject constructor(
 
     private companion object {
         const val DEFAULT_TELEGRAM_API_BASE_URL = "https://api.telegram.org"
+        const val ALLOWED_UPDATES_JSON = "[\"message\",\"callback_query\"]"
         const val MAX_TELEGRAM_MESSAGE_LENGTH = 3900
         const val MAX_PENDING_REPLIES = 20
         const val MAX_REPLY_ATTEMPTS = 5
         const val MAX_RETRY_AFTER_MS = 120_000L
+        const val MAX_HANDLED_CALLBACK_IDS = 256
+        val UI_NAVIGATION_COMMANDS = setOf(
+            "/start",
+            "/welcome",
+            "/menu",
+            "/controls",
+            "/voice",
+            "/tasks",
+            "/status",
+            "/lang",
+            "/settings",
+            "/help",
+        )
     }
 }

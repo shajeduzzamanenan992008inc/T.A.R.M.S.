@@ -4,6 +4,7 @@ import com.tarms.app.control.controllers.AccessibilityController
 import com.tarms.app.control.controllers.AppManagementController
 import com.tarms.app.control.controllers.DiagnosticsActionController
 import com.tarms.app.control.controllers.FileManagementController
+import com.tarms.app.control.controllers.PhoneCallController
 import com.tarms.app.control.controllers.ScreenSessionController
 import com.tarms.app.control.controllers.SystemSettingsController
 import com.tarms.app.control.ledger.CommandExecutionLedger
@@ -66,6 +67,8 @@ import com.tarms.app.intelligence.OnDeviceAiCommandTranslator.Companion.ACTION_C
 import com.tarms.app.intelligence.OnDeviceAiCommandTranslator.Companion.ACTION_LIST_REMINDERS
 import com.tarms.app.intelligence.OnDeviceAiCommandTranslator.Companion.ACTION_LIST_TIMERS
 import com.tarms.app.intelligence.OnDeviceAiCommandTranslator.Companion.ACTION_SET_ALARM
+import com.tarms.app.intelligence.OnDeviceAiCommandTranslator.Companion.ACTION_END_PHONE_CALL
+import com.tarms.app.intelligence.OnDeviceAiCommandTranslator.Companion.ACTION_MAKE_PHONE_CALL
 import com.tarms.app.intelligence.OnDeviceAiCommandTranslator.Companion.ACTION_SET_TIMER
 import com.tarms.app.intelligence.OnDeviceAiCommandTranslator.Companion.ACTION_UNINSTALL_APP
 import com.tarms.app.intelligence.StructuredCommand
@@ -107,7 +110,7 @@ data class NaturalLanguageCommandEnvelope(
  * 4. Persists execution outcomes in [CommandExecutionLedger] and redacts audit logs.
  */
 @Singleton
-class AndroidActionDispatcher @Inject constructor(
+class AndroidActionDispatcher private constructor(
     private val translator: AiCommandTranslator,
     private val registry: AndroidActionRegistry,
     private val validator: CommandValidator,
@@ -123,7 +126,83 @@ class AndroidActionDispatcher @Inject constructor(
     private val auditLogRepository: AuditLogRepository,
     private val securityValidator: SecurityValidator,
     private val timeProvider: TimeProvider,
+    private val phoneCallController: PhoneCallController?,
+    @Suppress("UNUSED_PARAMETER") internalTag: Byte,
 ) {
+    @Inject
+    constructor(
+        translator: AiCommandTranslator,
+        registry: AndroidActionRegistry,
+        validator: CommandValidator,
+        ledger: CommandExecutionLedger,
+        systemController: SystemSettingsController,
+        appController: AppManagementController,
+        accessibilityController: AccessibilityController,
+        screenController: ScreenSessionController,
+        fileController: FileManagementController,
+        diagnosticsController: DiagnosticsActionController,
+        temporalController: TemporalActionController,
+        temporalContext: TemporalConversationContext,
+        auditLogRepository: AuditLogRepository,
+        securityValidator: SecurityValidator,
+        timeProvider: TimeProvider,
+        phoneCallController: PhoneCallController,
+    ) : this(
+        translator = translator,
+        registry = registry,
+        validator = validator,
+        ledger = ledger,
+        systemController = systemController,
+        appController = appController,
+        accessibilityController = accessibilityController,
+        screenController = screenController,
+        fileController = fileController,
+        diagnosticsController = diagnosticsController,
+        temporalController = temporalController,
+        temporalContext = temporalContext,
+        auditLogRepository = auditLogRepository,
+        securityValidator = securityValidator,
+        timeProvider = timeProvider,
+        phoneCallController = phoneCallController,
+        internalTag = 0,
+    )
+
+    constructor(
+        translator: AiCommandTranslator,
+        registry: AndroidActionRegistry,
+        validator: CommandValidator,
+        ledger: CommandExecutionLedger,
+        systemController: SystemSettingsController,
+        appController: AppManagementController,
+        accessibilityController: AccessibilityController,
+        screenController: ScreenSessionController,
+        fileController: FileManagementController,
+        diagnosticsController: DiagnosticsActionController,
+        temporalController: TemporalActionController,
+        temporalContext: TemporalConversationContext,
+        auditLogRepository: AuditLogRepository,
+        securityValidator: SecurityValidator,
+        timeProvider: TimeProvider,
+    ) : this(
+        translator = translator,
+        registry = registry,
+        validator = validator,
+        ledger = ledger,
+        systemController = systemController,
+        appController = appController,
+        accessibilityController = accessibilityController,
+        screenController = screenController,
+        fileController = fileController,
+        diagnosticsController = diagnosticsController,
+        temporalController = temporalController,
+        temporalContext = temporalContext,
+        auditLogRepository = auditLogRepository,
+        securityValidator = securityValidator,
+        timeProvider = timeProvider,
+        phoneCallController = null,
+        internalTag = 0,
+    )
+
     private val pendingApprovalsState = MutableStateFlow<List<PendingOwnerCommandApproval>>(emptyList())
     val pendingOwnerApprovals: StateFlow<List<PendingOwnerCommandApproval>> = pendingApprovalsState.asStateFlow()
 
@@ -503,6 +582,17 @@ class AndroidActionDispatcher @Inject constructor(
         ACTION_LIST_REMINDERS,
         ACTION_CANCEL_REMINDER,
         -> temporalController.execute(commandId, command)
+
+        ACTION_MAKE_PHONE_CALL,
+        ACTION_END_PHONE_CALL,
+        -> phoneCallController?.execute(commandId, command) ?: ActionExecutionResult(
+            commandId = commandId,
+            actionId = command.actionId,
+            status = ActionExecutionStatus.UNSUPPORTED,
+            summary = "Phone call controller is not attached.",
+            errorCode = "NO_CONTROLLER",
+            executedAtEpochMs = timeProvider.nowEpochMs(),
+        )
 
         else -> ActionExecutionResult(
             commandId = commandId,

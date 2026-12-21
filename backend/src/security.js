@@ -278,3 +278,56 @@ export function canonicalJsonStringify(value) {
     .join(',')}}`;
 }
 
+/**
+ * Verifies Telegram Mini App `initData` strictly per Telegram Bot API documentation:
+ * secret_key = HMAC_SHA256("WebAppData", bot_token)
+ * calculated_hash = HMAC_SHA256(secret_key, data_check_string).hex
+ * Always uses constant-time comparison and checks auth_date freshness.
+ */
+export function verifyTelegramWebAppInitData(initData, botToken, { nowMs = Date.now(), maxAgeSeconds = 86_400 } = {}) {
+  const raw = String(initData || '').trim();
+  const token = String(botToken || '').trim();
+  if (!raw || !token) {
+    return { valid: false, reason: 'MISSING_INIT_DATA_OR_TOKEN' };
+  }
+  const params = new URLSearchParams(raw);
+  const hash = params.get('hash');
+  if (!hash || !/^[a-fA-F0-9]{64}$/.test(hash)) {
+    return { valid: false, reason: 'INVALID_HASH_FORMAT' };
+  }
+  params.delete('hash');
+
+  const pairs = [];
+  for (const [k, v] of params.entries()) {
+    pairs.push(`${k}=${v}`);
+  }
+  pairs.sort();
+  const dataCheckString = pairs.join('\n');
+
+  const secretKey = crypto.createHmac('sha256', 'WebAppData').update(token, 'utf8').digest();
+  const expectedHash = crypto.createHmac('sha256', secretKey).update(dataCheckString, 'utf8').digest('hex');
+
+  if (!timingSafeEqualStr(hash.toLowerCase(), expectedHash.toLowerCase())) {
+    return { valid: false, reason: 'SIGNATURE_MISMATCH' };
+  }
+
+  const authDateSec = Number(params.get('auth_date') || 0);
+  if (!Number.isFinite(authDateSec) || authDateSec <= 0) {
+    return { valid: false, reason: 'MISSING_AUTH_DATE' };
+  }
+  const ageSec = Math.floor(nowMs / 1000) - authDateSec;
+  if (ageSec > maxAgeSeconds || ageSec < -300) {
+    return { valid: false, reason: 'AUTH_DATE_EXPIRED' };
+  }
+
+  let user = null;
+  const userJson = params.get('user');
+  if (userJson) {
+    try {
+      user = JSON.parse(userJson);
+    } catch {
+      return { valid: false, reason: 'INVALID_USER_JSON' };
+    }
+  }
+  return { valid: true, user, authDateSec };
+}

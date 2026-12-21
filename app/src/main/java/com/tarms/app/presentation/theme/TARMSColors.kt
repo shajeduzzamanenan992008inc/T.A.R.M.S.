@@ -10,7 +10,7 @@ import androidx.compose.ui.graphics.Color
  * and custom Material 3 [ColorScheme] definitions.
  */
 object TARMSColors {
-    // Requested Core Palette Tokens
+    // Core Design-System Palette Tokens (preserved for backward compatibility)
     val Background = Color(0xFF070B14)
     val SecondaryBackground = Color(0xFF0D1422)
     val Surface = Color(0xFF121D30)
@@ -22,20 +22,34 @@ object TARMSColors {
     val PrimaryText = Color(0xFFF2F6FF)
     val SecondaryText = Color(0xFF9AAAC3)
 
+    // B21 OMEGA Cosmic Palette Tokens
+    val OmegaVoid = Color(0xFF050711)
+    val OmegaDeepSpace = Color(0xFF090E1D)
+    val OmegaCosmicNavy = Color(0xFF101A32)
+    val OmegaElectricCyan = Color(0xFF00E5FF)
+    val OmegaQuantumBlue = Color(0xFF477BFF)
+    val IntelligenceViolet = Color(0xFF9B5CFF)
+    val AuroraMagenta = Color(0xFFE45BFF)
+    val OmegaEmerald = Color(0xFF25E6A5)
+    val OmegaSolarAmber = Color(0xFFFFBD59)
+    val OmegaPlasmaRed = Color(0xFFFF526B)
+    val OmegaPureIce = Color(0xFFF4F8FF)
+    val OmegaSoftSilver = Color(0xFFAAB7D0)
+
     // Primary Dark Control-Center Surfaces
     val BackgroundPrimary = Background
     val BackgroundSecondary = SecondaryBackground
     val SurfaceElevated = Surface
-    val SurfaceHighlight = Color(0xFF182640)
-    val BorderOutline = Color(0xFF22324F)
-    val BorderSubtle = Color(0xFF18243A)
+    val SurfaceHighlight = Color(0xFF192842)
+    val BorderOutline = Color(0xFF233554)
+    val BorderSubtle = Color(0xFF19273E)
 
-    // Futuristic Cyan & Electric Blue Brand Accents
+    // Futuristic Cyan, Quantum Blue & Plasma Violet Brand Accents
     val CyanPrimary = PrimaryAccent
-    val CyanMutedContainer = Color(0xFF093647)
+    val CyanMutedContainer = Color(0xFF09364A)
     val SkyGlowTertiary = Color(0xFF7CE8FF)
     val ElectricBlueSecondary = SecondaryAccent
-    val CobaltDeepContainer = Color(0xFF1D3E99)
+    val CobaltDeepContainer = Color(0xFF1B3A99)
 
     // Dark Mode Typography Tokens
     val TextPrimary = PrimaryText

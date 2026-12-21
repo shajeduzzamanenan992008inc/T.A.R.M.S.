@@ -10,6 +10,7 @@ import androidx.datastore.preferences.core.longPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import com.tarms.app.core.config.AppConfig
+import com.tarms.app.domain.model.AnimationIntensity
 import com.tarms.app.domain.model.AppSettings
 import com.tarms.app.domain.model.AuditLogEntry
 import com.tarms.app.domain.model.ConsentRecord
@@ -20,6 +21,8 @@ import com.tarms.app.domain.model.PendingUninstallRequest
 import com.tarms.app.domain.model.RemoteSessionState
 import com.tarms.app.domain.model.TelegramConnectionMetadata
 import com.tarms.app.domain.model.TelegramConnectionMode
+import com.tarms.app.domain.model.TelegramLanguagePreference
+import com.tarms.app.domain.model.TelegramResponseStyle
 import com.tarms.app.domain.model.ThemePreference
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.flow.Flow
@@ -48,6 +51,15 @@ class TarmsPreferencesDataSource internal constructor(
     val settingsFlow: Flow<AppSettings> = dataStore.data.map { prefs ->
         val themeName = prefs[KEY_THEME] ?: ThemePreference.DARK.name
         val theme = ThemePreference.entries.firstOrNull { it.name == themeName } ?: ThemePreference.DARK
+        val tgLangName = prefs[KEY_TG_LANGUAGE] ?: TelegramLanguagePreference.AUTO.name
+        val tgLang = TelegramLanguagePreference.entries.firstOrNull { it.name == tgLangName }
+            ?: TelegramLanguagePreference.AUTO
+        val tgStyleName = prefs[KEY_TG_RESPONSE_STYLE] ?: TelegramResponseStyle.EXECUTIVE.name
+        val tgStyle = TelegramResponseStyle.entries.firstOrNull { it.name == tgStyleName }
+            ?: TelegramResponseStyle.EXECUTIVE
+        val animName = prefs[KEY_ANIMATION_INTENSITY] ?: AnimationIntensity.FULL.name
+        val animIntensity = AnimationIntensity.entries.firstOrNull { it.name == animName }
+            ?: AnimationIntensity.FULL
         AppSettings(
             themePreference = theme,
             sessionTimeoutMinutes = prefs[KEY_SESSION_TIMEOUT_MIN] ?: AppConfig.DEFAULT_SESSION_TIMEOUT_MINUTES,
@@ -59,6 +71,11 @@ class TarmsPreferencesDataSource internal constructor(
             periodicTelemetryReportEnabled = prefs[KEY_PERIODIC_REPORT_ENABLED] ?: false,
             lowBatteryThresholdPct = prefs[KEY_LOW_BATTERY_THRESHOLD] ?: 20,
             offlineGraceSeconds = prefs[KEY_OFFLINE_GRACE_SEC] ?: 180,
+            telegramLanguage = tgLang,
+            telegramResponseStyle = tgStyle,
+            animationIntensity = animIntensity,
+            reducedMotionEnabled = prefs[KEY_REDUCED_MOTION] ?: false,
+            telegramNotificationsEnabled = prefs[KEY_TG_NOTIFICATIONS_ENABLED] ?: true,
         )
     }
 
@@ -228,6 +245,26 @@ class TarmsPreferencesDataSource internal constructor(
             it[KEY_LOW_BATTERY_THRESHOLD] = lowBatteryPct.coerceIn(5, 90)
             it[KEY_OFFLINE_GRACE_SEC] = offlineGraceSeconds.coerceIn(30, 86_400)
         }
+    }
+
+    suspend fun setTelegramLanguagePreference(language: TelegramLanguagePreference) {
+        dataStore.edit { it[KEY_TG_LANGUAGE] = language.name }
+    }
+
+    suspend fun setTelegramResponseStyle(style: TelegramResponseStyle) {
+        dataStore.edit { it[KEY_TG_RESPONSE_STYLE] = style.name }
+    }
+
+    suspend fun setAnimationIntensity(intensity: AnimationIntensity) {
+        dataStore.edit { it[KEY_ANIMATION_INTENSITY] = intensity.name }
+    }
+
+    suspend fun setReducedMotionEnabled(enabled: Boolean) {
+        dataStore.edit { it[KEY_REDUCED_MOTION] = enabled }
+    }
+
+    suspend fun setTelegramNotificationsEnabled(enabled: Boolean) {
+        dataStore.edit { it[KEY_TG_NOTIFICATIONS_ENABLED] = enabled }
     }
 
     suspend fun saveConsent(record: ConsentRecord) {
@@ -442,5 +479,10 @@ class TarmsPreferencesDataSource internal constructor(
         val KEY_PERIODIC_REPORT_ENABLED = booleanPreferencesKey("periodic_report_enabled")
         val KEY_LOW_BATTERY_THRESHOLD = intPreferencesKey("low_battery_threshold_pct")
         val KEY_OFFLINE_GRACE_SEC = intPreferencesKey("offline_grace_seconds")
+        val KEY_TG_LANGUAGE = stringPreferencesKey("tg_language_pref")
+        val KEY_TG_RESPONSE_STYLE = stringPreferencesKey("tg_response_style")
+        val KEY_ANIMATION_INTENSITY = stringPreferencesKey("animation_intensity")
+        val KEY_REDUCED_MOTION = booleanPreferencesKey("reduced_motion_enabled")
+        val KEY_TG_NOTIFICATIONS_ENABLED = booleanPreferencesKey("tg_notifications_enabled")
     }
 }

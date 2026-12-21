@@ -6,6 +6,8 @@ import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.graphics.Bitmap
+import android.hardware.camera2.CameraCharacteristics
+import android.hardware.camera2.CameraManager
 import android.net.Uri
 import android.os.Build
 import android.os.Environment
@@ -30,35 +32,39 @@ enum class CaptureKind(val label: String) {
     CAMERA_PHOTO("Camera Photo"),
 }
 
+enum class CameraLens(val label: String) {
+    BACK("Back"),
+    FRONT("Front"),
+}
+
 data class DeviceCaptureState(
     val isCapturingScreenshot: Boolean = false,
     val isCapturingCamera: Boolean = false,
     val cameraPermissionGranted: Boolean = false,
     val hasCameraHardware: Boolean = true,
+    val hasBackCamera: Boolean = true,
+    val hasFrontCamera: Boolean = false,
+    val selectedLens: CameraLens = CameraLens.BACK,
     val lastCapturedUri: String? = null,
     val lastCapturedLabel: String? = null,
     val lastCapturedKind: CaptureKind? = null,
     val lastCapturedAtEpochMs: Long? = null,
-    val lastStatus: String = "Ready for owner-approved screenshot, camera photo, or screen share.",
+    val lastStatus: String = "Ready for owner-approved screenshot, camera photo (front/back), or screen share.",
     val lastError: String? = null,
 )
 
 /**
  * Owner-initiated real device capture manager for screenshots (Accessibility API 30+ or
- * MediaProjection single-frame fallback) and camera capture (`TakePicture` + `FileProvider` +
- * MediaStore gallery save). Never uses broad storage permissions or background silent capture.
+ * MediaProjection single-frame fallback) and Front/Back camera capture (in-app Camera2 preview,
+ * `TakePicture` fallback via `FileProvider`, and MediaStore gallery save).
+ * Never uses broad storage permissions or background silent capture.
  */
 @Singleton
 class DeviceCaptureManager @Inject constructor(
     @param:ApplicationContext private val context: Context,
     private val timeProvider: TimeProvider,
 ) {
-    private val mutableState = MutableStateFlow(
-        DeviceCaptureState(
-            cameraPermissionGranted = hasCameraPermission(),
-            hasCameraHardware = hasCameraHardware(),
-        ),
-    )
+    private val mutableState = MutableStateFlow(buildInitialState())
     val state: StateFlow<DeviceCaptureState> = mutableState.asStateFlow()
 
     @Volatile
@@ -67,10 +73,60 @@ class DeviceCaptureManager @Inject constructor(
     @Volatile
     private var pendingCameraUri: Uri? = null
 
+    private fun buildInitialState(): DeviceCaptureState {
+        val back = detectLensAvailable(CameraLens.BACK)
+        val front = detectLensAvailable(CameraLens.FRONT)
+        val any = back || front || hasCameraHardware()
+        val initialLens = when {
+            back -> CameraLens.BACK
+            front -> CameraLens.FRONT
+            else -> CameraLens.BACK
+        }
+        return DeviceCaptureState(
+            cameraPermissionGranted = hasCameraPermission(),
+            hasCameraHardware = any,
+            hasBackCamera = back,
+            hasFrontCamera = front,
+            selectedLens = initialLens,
+        )
+    }
+
     fun refreshPermissions() {
+        val back = detectLensAvailable(CameraLens.BACK)
+        val front = detectLensAvailable(CameraLens.FRONT)
+        val any = back || front || hasCameraHardware()
+        val currentLens = mutableState.value.selectedLens
+        val resolvedLens = when {
+            currentLens == CameraLens.FRONT && front -> CameraLens.FRONT
+            currentLens == CameraLens.BACK && back -> CameraLens.BACK
+            back -> CameraLens.BACK
+            front -> CameraLens.FRONT
+            else -> currentLens
+        }
         mutableState.value = mutableState.value.copy(
             cameraPermissionGranted = hasCameraPermission(),
-            hasCameraHardware = hasCameraHardware(),
+            hasCameraHardware = any,
+            hasBackCamera = back,
+            hasFrontCamera = front,
+            selectedLens = resolvedLens,
+        )
+    }
+
+    fun selectCameraLens(lens: CameraLens) {
+        val available = when (lens) {
+            CameraLens.BACK -> mutableState.value.hasBackCamera || detectLensAvailable(CameraLens.BACK)
+            CameraLens.FRONT -> mutableState.value.hasFrontCamera || detectLensAvailable(CameraLens.FRONT)
+        }
+        if (!available) {
+            mutableState.value = mutableState.value.copy(
+                lastError = "${lens.label} camera is not available on this device.",
+            )
+            return
+        }
+        mutableState.value = mutableState.value.copy(
+            selectedLens = lens,
+            lastStatus = "${lens.label} camera selected.",
+            lastError = null,
         )
     }
 
@@ -78,7 +134,31 @@ class DeviceCaptureManager @Inject constructor(
         ContextCompat.checkSelfPermission(context, Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED
 
     fun hasCameraHardware(): Boolean =
-        context.packageManager.hasSystemFeature(PackageManager.FEATURE_CAMERA_ANY)
+        context.packageManager.hasSystemFeature(PackageManager.FEATURE_CAMERA_ANY) ||
+            detectLensAvailable(CameraLens.BACK) ||
+            detectLensAvailable(CameraLens.FRONT)
+
+    fun resolveCameraId(lens: CameraLens): String? = runCatching {
+        val manager = context.getSystemService(Context.CAMERA_SERVICE) as? CameraManager ?: return null
+        val targetFacing = if (lens == CameraLens.FRONT) {
+            CameraCharacteristics.LENS_FACING_FRONT
+        } else {
+            CameraCharacteristics.LENS_FACING_BACK
+        }
+        manager.cameraIdList.firstOrNull { id ->
+            manager.getCameraCharacteristics(id).get(CameraCharacteristics.LENS_FACING) == targetFacing
+        }
+    }.getOrNull()
+
+    private fun detectLensAvailable(lens: CameraLens): Boolean {
+        if (resolveCameraId(lens) != null) return true
+        val feature = if (lens == CameraLens.FRONT) {
+            PackageManager.FEATURE_CAMERA_FRONT
+        } else {
+            PackageManager.FEATURE_CAMERA
+        }
+        return context.packageManager.hasSystemFeature(feature)
+    }
 
     fun markScreenshotStarted(message: String = "Capturing screen…") {
         mutableState.value = mutableState.value.copy(
@@ -108,7 +188,7 @@ class DeviceCaptureManager @Inject constructor(
         mutableState.value = mutableState.value.copy(
             cameraPermissionGranted = granted,
             lastStatus = if (granted) {
-                "Camera permission granted. Ready to take a photo."
+                "Camera permission granted. Ready to capture with ${mutableState.value.selectedLens.label.lowercase(Locale.ROOT)} camera."
             } else {
                 "Camera permission denied. Grant permission to capture photos."
             },
@@ -124,7 +204,8 @@ class DeviceCaptureManager @Inject constructor(
         return try {
             val dir = File(context.cacheDir, CAPTURES_DIR).apply { mkdirs() }
             val timestamp = timestampSlug()
-            val file = File(dir, "TARMS_PHOTO_$timestamp.jpg")
+            val lensSlug = mutableState.value.selectedLens.name
+            val file = File(dir, "TARMS_${lensSlug}_$timestamp.jpg")
             val uri = FileProvider.getUriForFile(
                 context,
                 "${context.packageName}.fileprovider",
@@ -134,13 +215,67 @@ class DeviceCaptureManager @Inject constructor(
             pendingCameraUri = uri
             mutableState.value = mutableState.value.copy(
                 isCapturingCamera = true,
-                lastStatus = "Opening camera for photo capture…",
+                lastStatus = "Opening ${mutableState.value.selectedLens.label.lowercase(Locale.ROOT)} camera…",
                 lastError = null,
             )
             uri
         } catch (e: Exception) {
             markCameraError(e.message ?: "Unable to prepare camera output file.")
             null
+        }
+    }
+
+    fun saveCameraBytes(jpegBytes: ByteArray, lens: CameraLens): Result<Uri> {
+        if (jpegBytes.isEmpty()) {
+            markCameraError("Camera returned an empty image buffer.")
+            return Result.failure(IllegalStateException("Empty JPEG buffer."))
+        }
+        val displayName = "TARMS_${lens.name}_${timestampSlug()}.jpg"
+        return try {
+            val savedUri = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                saveStreamToMediaStore(
+                    displayName = displayName,
+                    mimeType = "image/jpeg",
+                    writeBlock = { out -> out.write(jpegBytes) },
+                )
+            } else {
+                val dir = File(context.cacheDir, CAPTURES_DIR).apply { mkdirs() }
+                val file = File(dir, displayName)
+                FileOutputStream(file).use { out -> out.write(jpegBytes) }
+                FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", file)
+            }
+            mutableState.value = mutableState.value.copy(
+                isCapturingCamera = false,
+                selectedLens = lens,
+                lastCapturedUri = savedUri.toString(),
+                lastCapturedLabel = "${lens.label} · $displayName",
+                lastCapturedKind = CaptureKind.CAMERA_PHOTO,
+                lastCapturedAtEpochMs = timeProvider.nowEpochMs(),
+                lastStatus = "${lens.label} photo saved: Pictures/$GALLERY_FOLDER/$displayName",
+                lastError = null,
+            )
+            Result.success(savedUri)
+        } catch (e: Exception) {
+            // Cache FileProvider fallback if MediaStore insertion fails
+            return runCatching {
+                val dir = File(context.cacheDir, CAPTURES_DIR).apply { mkdirs() }
+                val file = File(dir, displayName)
+                FileOutputStream(file).use { out -> out.write(jpegBytes) }
+                val uri = FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", file)
+                mutableState.value = mutableState.value.copy(
+                    isCapturingCamera = false,
+                    selectedLens = lens,
+                    lastCapturedUri = uri.toString(),
+                    lastCapturedLabel = "${lens.label} · $displayName",
+                    lastCapturedKind = CaptureKind.CAMERA_PHOTO,
+                    lastCapturedAtEpochMs = timeProvider.nowEpochMs(),
+                    lastStatus = "${lens.label} photo saved in app cache: $displayName",
+                    lastError = null,
+                )
+                uri
+            }.onFailure { fallbackErr ->
+                markCameraError(fallbackErr.message ?: e.message ?: "Unable to save camera photo.")
+            }
         }
     }
 
@@ -161,6 +296,7 @@ class DeviceCaptureManager @Inject constructor(
         }
 
         val displayName = file.name
+        val lensLabel = mutableState.value.selectedLens.label
         return try {
             val savedUri = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
                 saveStreamToMediaStore(
@@ -176,23 +312,22 @@ class DeviceCaptureManager @Inject constructor(
             mutableState.value = mutableState.value.copy(
                 isCapturingCamera = false,
                 lastCapturedUri = savedUri.toString(),
-                lastCapturedLabel = displayName,
+                lastCapturedLabel = "$lensLabel · $displayName",
                 lastCapturedKind = CaptureKind.CAMERA_PHOTO,
                 lastCapturedAtEpochMs = timeProvider.nowEpochMs(),
-                lastStatus = "Photo saved: Pictures/$GALLERY_FOLDER/$displayName",
+                lastStatus = "$lensLabel photo saved: Pictures/$GALLERY_FOLDER/$displayName",
                 lastError = null,
             )
             Result.success(savedUri)
         } catch (e: Exception) {
-            // Fallback: keep readable cache URI if MediaStore insert fails on constrained devices
             if (cacheUri != null && file.exists() && file.length() > 0L) {
                 mutableState.value = mutableState.value.copy(
                     isCapturingCamera = false,
                     lastCapturedUri = cacheUri.toString(),
-                    lastCapturedLabel = displayName,
+                    lastCapturedLabel = "$lensLabel · $displayName",
                     lastCapturedKind = CaptureKind.CAMERA_PHOTO,
                     lastCapturedAtEpochMs = timeProvider.nowEpochMs(),
-                    lastStatus = "Photo saved in app cache: $displayName",
+                    lastStatus = "$lensLabel photo saved in app cache: $displayName",
                     lastError = null,
                 )
                 return Result.success(cacheUri)
@@ -243,14 +378,20 @@ class DeviceCaptureManager @Inject constructor(
         }
     }
 
-    fun buildOpenCameraIntent(): Intent? {
+    fun buildOpenCameraIntent(lens: CameraLens = mutableState.value.selectedLens): Intent? {
         val pm = context.packageManager
+        val isFront = lens == CameraLens.FRONT
         val candidates = listOf(
             Intent(MediaStore.INTENT_ACTION_STILL_IMAGE_CAMERA),
             Intent(MediaStore.ACTION_IMAGE_CAPTURE),
         )
         for (intent in candidates) {
             if (intent.resolveActivity(pm) != null) {
+                // Standard OEM hints for requesting front vs back lens when opening system camera
+                intent.putExtra("android.intent.extras.CAMERA_FACING", if (isFront) 1 else 0)
+                intent.putExtra("android.intent.extras.LENS_FACING_FRONT", if (isFront) 1 else 0)
+                intent.putExtra("android.intent.extras.LENS_FACING_BACK", if (isFront) 0 else 1)
+                intent.putExtra("android.intent.extra.USE_FRONT_CAMERA", isFront)
                 return intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
             }
         }

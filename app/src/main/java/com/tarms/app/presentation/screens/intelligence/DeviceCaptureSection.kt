@@ -23,6 +23,7 @@ import androidx.compose.material.icons.outlined.PhotoCamera
 import androidx.compose.material.icons.outlined.Screenshot
 import androidx.compose.material.icons.outlined.Share
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -40,6 +41,7 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
+import com.tarms.app.control.capture.CameraLens
 import com.tarms.app.control.capture.DeviceCaptureState
 import com.tarms.app.presentation.components.KeyValueRow
 import com.tarms.app.presentation.components.StatusTone
@@ -77,6 +79,7 @@ fun DeviceCaptureSection(
     onShareCapture: () -> Unit,
     onViewCapture: () -> Unit,
     modifier: Modifier = Modifier,
+    onSelectCameraLens: (CameraLens) -> Unit = {},
 ) {
     val context = LocalContext.current
     var previewBitmap by remember(captureState.lastCapturedUri) { mutableStateOf<Bitmap?>(null) }
@@ -183,13 +186,41 @@ fun DeviceCaptureSection(
             },
         )
 
+        if (captureState.hasCameraHardware) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    text = "Camera Lens:",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                FilterChip(
+                    selected = captureState.selectedLens == CameraLens.BACK,
+                    onClick = { onSelectCameraLens(CameraLens.BACK) },
+                    enabled = captureState.hasBackCamera,
+                    label = { Text("Back") },
+                    modifier = Modifier.testTag("capture_lens_back_button"),
+                )
+                FilterChip(
+                    selected = captureState.selectedLens == CameraLens.FRONT,
+                    onClick = { onSelectCameraLens(CameraLens.FRONT) },
+                    enabled = captureState.hasFrontCamera,
+                    label = { Text("Front") },
+                    modifier = Modifier.testTag("capture_lens_front_button"),
+                )
+            }
+        }
+
         TARMSActionRow(
             first = { mod ->
                 TARMSButton(
                     label = when {
                         !captureState.hasCameraHardware -> "No Camera"
                         captureState.isCapturingCamera -> "Opening…"
-                        captureState.cameraPermissionGranted -> "Take Photo"
+                        captureState.cameraPermissionGranted -> "Take ${captureState.selectedLens.label} Photo"
                         else -> "Allow & Photo"
                     },
                     onClick = onTakePhoto,

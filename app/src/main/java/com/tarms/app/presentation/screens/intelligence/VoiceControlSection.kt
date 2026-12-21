@@ -12,11 +12,14 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.GraphicEq
 import androidx.compose.material.icons.outlined.Mic
 import androidx.compose.material.icons.outlined.MicOff
+import androidx.compose.material.icons.outlined.PlayArrow
 import androidx.compose.material.icons.outlined.Refresh
+import androidx.compose.material.icons.outlined.Share
 import androidx.compose.material.icons.outlined.Stop
 import androidx.compose.material.icons.automirrored.outlined.VolumeOff
 import androidx.compose.material.icons.automirrored.outlined.VolumeUp
 import androidx.compose.material3.FilterChip
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
@@ -33,6 +36,7 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import com.tarms.app.R
+import com.tarms.app.control.capture.MicrophoneRecorderState
 import com.tarms.app.presentation.components.KeyValueRow
 import com.tarms.app.presentation.components.StatusTone
 import com.tarms.app.presentation.components.TARMSActionRow
@@ -70,6 +74,11 @@ fun VoiceControlSection(
     onContinuousModeChange: (Boolean) -> Unit,
     onPreferOfflineChange: (Boolean) -> Unit,
     modifier: Modifier = Modifier,
+    micRecorderState: MicrophoneRecorderState = MicrophoneRecorderState(),
+    onStartMicRecording: () -> Unit = {},
+    onStopMicRecording: () -> Unit = {},
+    onTogglePlayMicClip: () -> Unit = {},
+    onShareMicClip: () -> Unit = {},
 ) {
     val statusTone = when (voiceState.sessionState) {
         VoiceSessionState.LISTENING -> StatusTone.INFO
@@ -112,7 +121,7 @@ fun VoiceControlSection(
             modifier = Modifier.testTag("voice_status_note"),
         )
 
-        if (!voiceState.micPermissionGranted && voiceState.recognizerAvailable) {
+        if (!voiceState.micPermissionGranted) {
             Surface(
                 color = MaterialTheme.colorScheme.secondaryContainer,
                 shape = MaterialTheme.shapes.medium,
@@ -406,6 +415,125 @@ fun VoiceControlSection(
                     onValueChange = onPitchChange,
                     valueRange = VoiceUiState.MIN_PITCH..VoiceUiState.MAX_PITCH,
                     modifier = Modifier.testTag("voice_speech_pitch_slider"),
+                )
+            }
+        }
+
+        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .testTag("mic_hardware_test_section"),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    text = "Direct Microphone Test & Clip",
+                    style = MaterialTheme.typography.titleSmall,
+                )
+                TARMSStatusIndicator(
+                    label = when {
+                        micRecorderState.isRecording -> "RECORDING"
+                        micRecorderState.isPlaying -> "PLAYING"
+                        !micRecorderState.hasMicrophoneHardware -> "NO MIC"
+                        micRecorderState.micPermissionGranted -> "READY"
+                        else -> "PERM NEEDED"
+                    },
+                    tone = when {
+                        micRecorderState.isRecording || micRecorderState.isPlaying -> StatusTone.INFO
+                        !micRecorderState.hasMicrophoneHardware -> StatusTone.ERROR
+                        micRecorderState.micPermissionGranted -> StatusTone.SUCCESS
+                        else -> StatusTone.WARNING
+                    },
+                    pulse = micRecorderState.isRecording,
+                )
+            }
+
+            Text(
+                text = micRecorderState.lastStatus,
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.testTag("mic_recorder_status_text"),
+            )
+
+            if (micRecorderState.isRecording) {
+                LinearProgressIndicator(
+                    progress = { micRecorderState.inputLevel.coerceIn(0f, 1f) },
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(8.dp)
+                        .testTag("mic_recorder_level_bar"),
+                )
+                KeyValueRow(
+                    key = "Duration",
+                    value = String.format(Locale.US, "%.1fs / 15.0s", micRecorderState.durationMs / 1000.0),
+                    monospaceValue = true,
+                )
+            }
+
+            TARMSButton(
+                label = when {
+                    !micRecorderState.hasMicrophoneHardware -> "No Microphone Hardware"
+                    micRecorderState.isRecording -> "Stop Mic Recording"
+                    !voiceState.micPermissionGranted && !micRecorderState.micPermissionGranted -> "Grant Mic & Test"
+                    else -> "Record / Test Mic (15s)"
+                },
+                onClick = {
+                    when {
+                        micRecorderState.isRecording -> onStopMicRecording()
+                        !voiceState.micPermissionGranted && !micRecorderState.micPermissionGranted -> onRequestMicPermission()
+                        else -> onStartMicRecording()
+                    }
+                },
+                enabled = micRecorderState.hasMicrophoneHardware,
+                style = if (micRecorderState.isRecording) TarmsButtonStyle.DANGER else TarmsButtonStyle.SECONDARY,
+                icon = if (micRecorderState.isRecording) Icons.Outlined.Stop else Icons.Outlined.Mic,
+                modifier = Modifier.fillMaxWidth(),
+                testTag = "mic_recorder_toggle_button",
+            )
+
+            micRecorderState.lastError?.takeIf { it.isNotBlank() }?.let { err ->
+                Text(
+                    text = err,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.error,
+                    modifier = Modifier.testTag("mic_recorder_error_text"),
+                )
+            }
+
+            if (!micRecorderState.lastClipUri.isNullOrBlank()) {
+                KeyValueRow(
+                    key = "Saved Clip",
+                    value = micRecorderState.lastClipName ?: "audio.wav",
+                )
+                TARMSActionRow(
+                    first = { mod ->
+                        TARMSButton(
+                            label = if (micRecorderState.isPlaying) "Stop Playback" else "Play Clip",
+                            onClick = onTogglePlayMicClip,
+                            enabled = !micRecorderState.isRecording,
+                            style = TarmsButtonStyle.SECONDARY,
+                            icon = if (micRecorderState.isPlaying) Icons.Outlined.Stop else Icons.Outlined.PlayArrow,
+                            modifier = mod,
+                            testTag = "mic_recorder_play_button",
+                        )
+                    },
+                    second = { mod ->
+                        TARMSButton(
+                            label = "Share Clip",
+                            onClick = onShareMicClip,
+                            enabled = !micRecorderState.isRecording,
+                            style = TarmsButtonStyle.SUBTLE,
+                            icon = Icons.Outlined.Share,
+                            modifier = mod,
+                            testTag = "mic_recorder_share_button",
+                        )
+                    },
                 )
             }
         }

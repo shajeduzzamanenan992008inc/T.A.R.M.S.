@@ -335,6 +335,7 @@ class TelegramCommandCoordinator @Inject constructor(
         "• System: \"Bluetooth on koro\", \"Wi-Fi settings open koro\", \"Volume 50% koro\", \"Brightness 80% koro\"",
         "• Apps: \"YouTube open koro\", \"Installed apps show koro\", \"Chrome uninstall koro\"",
         "• Device: \"Phone storage check koro\", \"Battery check koro\", \"RAM status\", \"Phone lock koro\"",
+        "• Phone Calls: type a number (e.g. \"01712345678\" or \"call +8801712345678\") to call, or \"call end\" / \"কল কাটো\" to hang up",
         "• Screen & Accessibility: \"Screen share start koro\", \"Scroll down\", \"Back jao\", \"Home jao\"",
         "• Authorized Files: \"File picker open koro\", \"Authorized files show koro\"",
         "Privacy: Only command text enters AI. Diagnostics, vaults, and files stay strictly on-device.",

@@ -10,12 +10,17 @@ import android.provider.Settings
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.tarms.app.control.capture.CameraLens
 import com.tarms.app.control.capture.DeviceCaptureManager
 import com.tarms.app.control.capture.DeviceCaptureState
+import com.tarms.app.control.capture.MicrophoneRecorderManager
+import com.tarms.app.control.capture.MicrophoneRecorderState
 import com.tarms.app.control.controllers.AccessibilityController
 import com.tarms.app.control.controllers.AuthorizedFileEntry
 import com.tarms.app.control.controllers.FileManagementController
 import com.tarms.app.control.controllers.PendingSafUiAction
+import com.tarms.app.control.controllers.PhoneCallController
+import com.tarms.app.control.controllers.PhoneCallState
 import com.tarms.app.control.controllers.ScreenSessionController
 import com.tarms.app.control.controllers.SystemSettingsController
 import com.tarms.app.control.delivery.TelegramCommandCoordinator
@@ -78,6 +83,8 @@ data class CommandIntelligenceUiState(
     val voiceState: VoiceUiState = VoiceUiState(),
     val temporalState: TemporalUiState = TemporalUiState(),
     val captureState: DeviceCaptureState = DeviceCaptureState(),
+    val micRecorderState: MicrophoneRecorderState = MicrophoneRecorderState(),
+    val phoneCallState: PhoneCallState = PhoneCallState(),
 )
 
 private data class ControlCapabilityRefresh(
@@ -105,6 +112,8 @@ class CommandIntelligenceViewModel @Inject constructor(
     private val temporalController: TemporalActionController,
     private val temporalContext: TemporalConversationContext,
     private val deviceCaptureManager: DeviceCaptureManager,
+    private val microphoneRecorderManager: MicrophoneRecorderManager,
+    private val phoneCallController: PhoneCallController,
     private val timeProvider: TimeProvider,
 ) : ViewModel() {
 
@@ -191,13 +200,21 @@ class CommandIntelligenceViewModel @Inject constructor(
         )
     }
 
+    private val mediaHardwareFlow = combine(
+        deviceCaptureManager.state,
+        microphoneRecorderManager.state,
+        phoneCallController.state,
+    ) { capture, mic, phone ->
+        MediaHardwareSnapshot(capture, mic, phone)
+    }
+
     val uiState: StateFlow<CommandIntelligenceUiState> = combine(
         baseFlow,
         runtimeStreamsFlow,
         voiceAndSessionFlow,
         temporalFlow,
-        deviceCaptureManager.state,
-    ) { base, runtime, extra, temporal, capture ->
+        mediaHardwareFlow,
+    ) { base, runtime, extra, temporal, media ->
         base.copy(
             pendingApprovals = runtime.approvals,
             ledgerEntries = runtime.entries,
@@ -215,7 +232,9 @@ class CommandIntelligenceViewModel @Inject constructor(
             pendingScreenSharePrompt = extra.pendingScreenSharePrompt,
             voiceState = extra.voiceState,
             temporalState = temporal,
-            captureState = capture,
+            captureState = media.capture,
+            micRecorderState = media.mic,
+            phoneCallState = media.phone,
         )
     }.stateIn(
         scope = viewModelScope,
@@ -232,6 +251,8 @@ class CommandIntelligenceViewModel @Inject constructor(
                 notificationPermissionGranted = notificationPermState.value,
             ),
             captureState = deviceCaptureManager.state.value,
+            micRecorderState = microphoneRecorderManager.state.value,
+            phoneCallState = phoneCallController.state.value,
         ),
     )
 
@@ -310,6 +331,8 @@ class CommandIntelligenceViewModel @Inject constructor(
     fun refreshCapabilities() {
         capabilityState.value = readCapabilitiesSnapshot()
         voiceController.updateMicPermission(hasMicPermission())
+        microphoneRecorderManager.refreshPermissions()
+        phoneCallController.refreshPermissions()
         notificationPermState.value = temporalController.hasNotificationPermission()
     }
 
@@ -345,12 +368,27 @@ class CommandIntelligenceViewModel @Inject constructor(
 
     fun onMicPermissionResult(granted: Boolean) {
         voiceController.updateMicPermission(granted)
+        microphoneRecorderManager.onMicPermissionResult(granted)
         noticeState.value = if (granted) {
-            "Microphone permission granted. Tap Speak Command to begin a visible voice session."
+            "Microphone permission granted. You can speak a command or test the microphone directly."
         } else {
-            "Microphone permission denied. Voice input is disabled; use the text command console below."
+            "Microphone permission denied. Voice input and mic testing are disabled; use the text command console below."
         }
     }
+
+    fun startMicRecording() {
+        microphoneRecorderManager.startRecording()
+    }
+
+    fun stopMicRecording() {
+        microphoneRecorderManager.stopRecording()
+    }
+
+    fun togglePlayMicClip() {
+        microphoneRecorderManager.togglePlayLastClip()
+    }
+
+    fun buildShareMicClipIntent(): Intent? = microphoneRecorderManager.buildShareClipIntent()
 
     fun startVoiceSession() {
         val granted = hasMicPermission()
@@ -404,10 +442,12 @@ class CommandIntelligenceViewModel @Inject constructor(
 
     fun onVoiceLifecyclePause() {
         voiceController.onHostPause()
+        microphoneRecorderManager.release()
     }
 
     override fun onCleared() {
         voiceController.detachHost(destroyEngines = true)
+        microphoneRecorderManager.release()
         super.onCleared()
     }
 
@@ -527,6 +567,18 @@ class CommandIntelligenceViewModel @Inject constructor(
 
     fun hasCameraPermission(): Boolean = deviceCaptureManager.hasCameraPermission()
 
+    fun selectCameraLens(lens: CameraLens) {
+        deviceCaptureManager.selectCameraLens(lens)
+    }
+
+    fun hasCamera2Lens(lens: CameraLens): Boolean = deviceCaptureManager.resolveCameraId(lens) != null
+
+    fun saveCameraBytes(jpegBytes: ByteArray, lens: CameraLens) {
+        viewModelScope.launch(kotlinx.coroutines.Dispatchers.IO) {
+            deviceCaptureManager.saveCameraBytes(jpegBytes, lens)
+        }
+    }
+
     fun onCameraPermissionResult(granted: Boolean) {
         deviceCaptureManager.markCameraPermissionResult(granted)
     }
@@ -537,7 +589,8 @@ class CommandIntelligenceViewModel @Inject constructor(
         deviceCaptureManager.commitPendingCameraPhoto(success)
     }
 
-    fun buildOpenCameraIntent(): Intent? = deviceCaptureManager.buildOpenCameraIntent()
+    fun buildOpenCameraIntent(): Intent? =
+        deviceCaptureManager.buildOpenCameraIntent(deviceCaptureManager.state.value.selectedLens)
 
     fun buildShareCaptureIntent(): Intent? = deviceCaptureManager.buildShareCaptureIntent()
 
@@ -546,6 +599,20 @@ class CommandIntelligenceViewModel @Inject constructor(
     fun reportCaptureError(message: String) {
         deviceCaptureManager.markCameraError(message)
     }
+
+    fun onCallPhonePermissionResult(granted: Boolean) {
+        phoneCallController.onCallPhonePermissionResult(granted)
+    }
+
+    fun onAnswerPhoneCallsPermissionResult(granted: Boolean) {
+        phoneCallController.onAnswerPhoneCallsPermissionResult(granted)
+    }
+
+    fun placePhoneCall(rawNumber: String): com.tarms.app.control.controllers.CallOutcome =
+        phoneCallController.placeCall(rawNumber)
+
+    fun endActiveCall(): com.tarms.app.control.controllers.CallOutcome =
+        phoneCallController.endActiveCall()
 
     fun openAccessibilitySettingsIntent(): Intent =
         accessibilityController.openAccessibilitySettingsIntent()
@@ -556,6 +623,7 @@ class CommandIntelligenceViewModel @Inject constructor(
 
     private fun readCapabilitiesSnapshot(): ControlCapabilityRefresh {
         deviceCaptureManager.refreshPermissions()
+        phoneCallController.refreshPermissions()
         return ControlCapabilityRefresh(
             accessibilityEnabled = accessibilityController.isServiceEnabled(),
             bluetoothPermissionGranted = systemController.hasBluetoothConnectPermission(),
@@ -579,4 +647,10 @@ private data class VoiceAndSessionSnapshot(
     val pendingSafAction: PendingSafUiAction?,
     val pendingScreenSharePrompt: Boolean,
     val voiceState: VoiceUiState,
+)
+
+private data class MediaHardwareSnapshot(
+    val capture: DeviceCaptureState,
+    val mic: MicrophoneRecorderState,
+    val phone: PhoneCallState,
 )

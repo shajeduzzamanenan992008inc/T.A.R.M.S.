@@ -48,6 +48,8 @@ import com.tarms.app.intelligence.OnDeviceAiCommandTranslator.Companion.ACTION_C
 import com.tarms.app.intelligence.OnDeviceAiCommandTranslator.Companion.ACTION_LIST_REMINDERS
 import com.tarms.app.intelligence.OnDeviceAiCommandTranslator.Companion.ACTION_LIST_TIMERS
 import com.tarms.app.intelligence.OnDeviceAiCommandTranslator.Companion.ACTION_SET_ALARM
+import com.tarms.app.intelligence.OnDeviceAiCommandTranslator.Companion.ACTION_END_PHONE_CALL
+import com.tarms.app.intelligence.OnDeviceAiCommandTranslator.Companion.ACTION_MAKE_PHONE_CALL
 import com.tarms.app.intelligence.OnDeviceAiCommandTranslator.Companion.ACTION_SET_TIMER
 import com.tarms.app.intelligence.OnDeviceAiCommandTranslator.Companion.ACTION_UNINSTALL_APP
 import com.tarms.app.intelligence.ParameterType
@@ -416,6 +418,26 @@ class AndroidActionRegistry @Inject constructor() {
                 description = "Cancel a scheduled reminder by label, ID, or latest.",
                 parameters = listOf(ActionParameterSpec("target", ParameterType.STRING, required = false)),
             ),
+        ),
+
+        // Phone Calling (Owner-authorized, USSD-blocked)
+        RegisteredActionSpec(
+            schema = ActionSchema(
+                actionId = ACTION_MAKE_PHONE_CALL,
+                category = "Phone",
+                description = "Place a phone call to a dialable phone number (ACTION_CALL with CALL_PHONE permission, or pre-filled ACTION_DIAL fallback).",
+                parameters = listOf(ActionParameterSpec("phone_number", ParameterType.STRING, required = true)),
+            ),
+            apiCompatibilityNote = "Uses CALL_PHONE when granted by owner; falls back cleanly to zero-permission ACTION_DIAL otherwise. Blocks USSD/MMI codes.",
+        ),
+        RegisteredActionSpec(
+            schema = ActionSchema(
+                actionId = ACTION_END_PHONE_CALL,
+                category = "Phone",
+                description = "End the active or ringing phone call using TelecomManager.endCall() on Android 9+ (API 28+).",
+            ),
+            minSdk = Build.VERSION_CODES.P,
+            apiCompatibilityNote = "Requires owner-granted ANSWER_PHONE_CALLS runtime permission on Android 9+ (API 28+).",
         ),
     )
 

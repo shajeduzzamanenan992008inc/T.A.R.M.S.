@@ -40,6 +40,20 @@ data class TelegramChatDto(
 )
 
 @Serializable
+data class InlineKeyboardButtonDto(
+    val text: String,
+    @SerialName("callback_data")
+    val callbackData: String? = null,
+    val url: String? = null,
+)
+
+@Serializable
+data class InlineKeyboardMarkupDto(
+    @SerialName("inline_keyboard")
+    val inlineKeyboard: List<List<InlineKeyboardButtonDto>>,
+)
+
+@Serializable
 data class SendChatActionRequestDto(
     @SerialName("chat_id")
     val chatId: String,
@@ -53,6 +67,49 @@ data class SendMessageRequestDto(
     val text: String,
     @SerialName("reply_to_message_id")
     val replyToMessageId: Long? = null,
+    @SerialName("parse_mode")
+    val parseMode: String? = null,
+    @SerialName("reply_markup")
+    val replyMarkup: InlineKeyboardMarkupDto? = null,
+    @SerialName("disable_web_page_preview")
+    val disableWebPagePreview: Boolean? = null,
+)
+
+@Serializable
+data class EditMessageTextRequestDto(
+    @SerialName("chat_id")
+    val chatId: String,
+    @SerialName("message_id")
+    val messageId: Long,
+    val text: String,
+    @SerialName("parse_mode")
+    val parseMode: String? = null,
+    @SerialName("reply_markup")
+    val replyMarkup: InlineKeyboardMarkupDto? = null,
+    @SerialName("disable_web_page_preview")
+    val disableWebPagePreview: Boolean? = null,
+)
+
+@Serializable
+data class AnswerCallbackQueryRequestDto(
+    @SerialName("callback_query_id")
+    val callbackQueryId: String,
+    val text: String? = null,
+    @SerialName("show_alert")
+    val showAlert: Boolean = false,
+)
+
+@Serializable
+data class TelegramVoiceDto(
+    @SerialName("file_id")
+    val fileId: String = "",
+    @SerialName("file_unique_id")
+    val fileUniqueId: String = "",
+    val duration: Int = 0,
+    @SerialName("mime_type")
+    val mimeType: String? = null,
+    @SerialName("file_size")
+    val fileSize: Long? = null,
 )
 
 @Serializable
@@ -62,7 +119,16 @@ data class TelegramMessageDto(
     val chat: TelegramChatDto = TelegramChatDto(),
     val from: TelegramUserDto? = null,
     val text: String? = null,
+    val voice: TelegramVoiceDto? = null,
     val date: Long = 0L,
+)
+
+@Serializable
+data class TelegramCallbackQueryDto(
+    val id: String = "",
+    val from: TelegramUserDto = TelegramUserDto(),
+    val message: TelegramMessageDto? = null,
+    val data: String? = null,
 )
 
 @Serializable
@@ -70,6 +136,51 @@ data class TelegramUpdateDto(
     @SerialName("update_id")
     val updateId: Long = 0L,
     val message: TelegramMessageDto? = null,
+    @SerialName("callback_query")
+    val callbackQuery: TelegramCallbackQueryDto? = null,
+)
+
+@Serializable
+data class BotCommandDto(
+    val command: String,
+    val description: String,
+)
+
+@Serializable
+data class SetMyCommandsRequestDto(
+    val commands: List<BotCommandDto>,
+)
+
+@Serializable
+data class BotNameDto(
+    val name: String = "",
+)
+
+@Serializable
+data class SetMyNameRequestDto(
+    val name: String,
+)
+
+@Serializable
+data class BotDescriptionDto(
+    val description: String = "",
+)
+
+@Serializable
+data class SetMyDescriptionRequestDto(
+    val description: String,
+)
+
+@Serializable
+data class BotShortDescriptionDto(
+    @SerialName("short_description")
+    val shortDescription: String = "",
+)
+
+@Serializable
+data class SetMyShortDescriptionRequestDto(
+    @SerialName("short_description")
+    val shortDescription: String,
 )
 
 @Serializable
