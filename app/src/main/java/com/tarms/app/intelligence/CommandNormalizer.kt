@@ -1,5 +1,7 @@
 package com.tarms.app.intelligence
 
+import com.tarms.app.intelligence.lid.DetectedLanguage
+import com.tarms.app.intelligence.lid.HybridLanguageIdentifier
 import java.text.Normalizer
 import java.util.Locale
 
@@ -151,7 +153,18 @@ object CommandNormalizer {
             languageHint != CommandLanguageHint.AUTO -> languageHint
             hasBangla -> CommandLanguageHint.BANGLA
             rawWords.any { it in BANGLISH_CUES } -> CommandLanguageHint.BANGLISH
-            else -> CommandLanguageHint.ENGLISH
+            else -> {
+                val lid = HybridLanguageIdentifier.LocalOnly.identifyLocal(cleaned)
+                when (lid.language) {
+                    DetectedLanguage.BANGLA -> CommandLanguageHint.BANGLA
+                    DetectedLanguage.BANGLISH -> if (lid.confidence >= HybridLanguageIdentifier.BANGLISH_ACCEPT_THRESHOLD) {
+                        CommandLanguageHint.BANGLISH
+                    } else {
+                        CommandLanguageHint.ENGLISH
+                    }
+                    else -> CommandLanguageHint.ENGLISH
+                }
+            }
         }
 
         var canonical = cleaned

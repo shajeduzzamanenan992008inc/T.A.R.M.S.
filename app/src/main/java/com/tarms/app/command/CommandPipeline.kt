@@ -1,6 +1,13 @@
 package com.tarms.app.command
 
 import com.tarms.app.core.common.TimeProvider
+import com.tarms.app.intelligence.ConversationContextTracker
+import com.tarms.app.intelligence.cloud.CloudCommandIntelligenceProvider
+import com.tarms.app.intelligence.cloud.CloudCommandRequest
+import com.tarms.app.intelligence.cloud.CloudIntelligenceConfig
+import com.tarms.app.intelligence.cloud.CloudProviderResult
+import com.tarms.app.intelligence.cloud.DisabledCloudCommandIntelligenceProvider
+import com.tarms.app.intelligence.lid.HybridLanguageIdentifier
 import com.tarms.app.security.validation.SecurityValidator
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -10,11 +17,12 @@ import javax.inject.Inject
 import javax.inject.Singleton
 
 /**
- * End-to-end command pipeline:
- * Telegram Message → RECEIVED → OWNER AUTH VALIDATING (before translator!) →
- * TRANSLATING (authorized raw text only!) → ACTION VALIDATING →
- * WAITING_FOR_PERMISSION / EXECUTING → Native Android Executor → Result →
- * separate Telegram response channel (never sent back to [CommandTranslator]).
+ * End-to-end Phase 4 command pipeline:
+ * Telegram Message → RECEIVED → OWNER AUTH VALIDATING (strictly before LID/translator/cloud!) →
+ * Language Detection (ML Kit + Banglish Char N-gram LR) → Offline Command Understanding
+ * (+ TTL conversation context follow-up) → Optional Cloud Fallback (disabled by default;
+ * minimal payload; strict schema check) → Action Validation → Permission Readiness →
+ * Native Android Executor → Actual Result Verification → Separate Telegram Response Channel.
  */
 @Singleton
 class CommandPipeline @Inject constructor(
@@ -23,9 +31,35 @@ class CommandPipeline @Inject constructor(
     private val executor: AndroidActionExecutor,
     private val securityValidator: SecurityValidator,
     private val timeProvider: TimeProvider,
+    private val languageIdentifier: HybridLanguageIdentifier,
+    private val contextTracker: ConversationContextTracker,
+    private val cloudProvider: CloudCommandIntelligenceProvider,
 ) {
+    /**
+     * Backwards-compatible constructor preserving existing unit & Robolectric tests.
+     */
+    constructor(
+        translator: CommandTranslator,
+        validator: CommandValidator,
+        executor: AndroidActionExecutor,
+        securityValidator: SecurityValidator,
+        timeProvider: TimeProvider,
+    ) : this(
+        translator = translator,
+        validator = validator,
+        executor = executor,
+        securityValidator = securityValidator,
+        timeProvider = timeProvider,
+        languageIdentifier = HybridLanguageIdentifier.LocalOnly,
+        contextTracker = ConversationContextTracker(timeProvider),
+        cloudProvider = DisabledCloudCommandIntelligenceProvider,
+    )
+
     private val historyFlow = MutableStateFlow<List<CommandExecutionRecord>>(emptyList())
     val executionHistory: StateFlow<List<CommandExecutionRecord>> = historyFlow.asStateFlow()
+
+    @Volatile
+    private var lastEligibleAction: CommandAction? = null
 
     suspend fun process(
         command: IncomingTelegramCommand,
@@ -44,7 +78,7 @@ class CommandPipeline @Inject constructor(
         val safeText = securityValidator.redactSecrets(command.text)
         val maskedChat = securityValidator.maskChatId(command.senderChatId)
 
-        // 2. OWNER CHAT AUTHORIZATION & REPLAY CHECK — strictly BEFORE invoking translator!
+        // 2. OWNER CHAT AUTHORIZATION & REPLAY CHECK — strictly BEFORE LID, translator, or cloud!
         transition(CommandStatus.VALIDATING)
         val authResult = validator.authorizeSender(
             command = command,
@@ -97,7 +131,6 @@ class CommandPipeline @Inject constructor(
             )
             appendRecord(rejectedRecord)
 
-            // Only notify the authorized owner for non-unauthorized, non-duplicate rejections.
             if (authResult !is CommandValidationResult.Unauthorized &&
                 authResult !is CommandValidationResult.Duplicate &&
                 responseSender != null
@@ -110,17 +143,55 @@ class CommandPipeline @Inject constructor(
             return rejectedRecord
         }
 
-        // 3. TRANSLATING — strictly ONLY the authorized raw command text reaches the translator.
+        // 3. HYBRID LANGUAGE DETECTION + OFFLINE TRANSLATION + CONTEXT + OPTIONAL CLOUD FALLBACK
         transition(CommandStatus.TRANSLATING)
-        val translated = translator.translate(command.text)
+        val lidResult = languageIdentifier.identify(command.text)
+        val offlineTranslated = translator.translate(command.text)
 
-        // 4. ACTION VALIDATING
+        val contextResolved = if (shouldTryContextFollowUp(offlineTranslated)) {
+            contextTracker.resolveFollowUp(command.text, offlineTranslated)
+        } else {
+            null
+        }
+        val localCandidate = contextResolved ?: offlineTranslated
+
+        var translationSource = when {
+            contextResolved != null -> "offline-context-v4"
+            else -> "offline-hybrid-v4"
+        }
+
+        val translated = if (shouldInvokeCloudFallback(localCandidate)) {
+            val cloudResult = cloudProvider.interpret(
+                CloudCommandRequest(
+                    commandText = command.text,
+                    detectedLanguageTag = lidResult.languageTag,
+                ),
+            )
+            when (cloudResult) {
+                is CloudProviderResult.Success -> {
+                    translationSource = "cloud-${cloudProvider.providerName}"
+                    cloudResult.command.toTranslatedCommand(engine = translationSource)
+                }
+                else -> {
+                    // Preserve honest offline fallback without failing or fabricating success.
+                    if (cloudResult !is CloudProviderResult.Disabled) {
+                        translationSource = "offline-fallback-after-cloud-${cloudResult::class.simpleName}"
+                    }
+                    localCandidate
+                }
+            }
+        } else {
+            localCandidate
+        }
+
+        // 4. STRICT LOCAL ACTION VALIDATING (applies identically to offline AND cloud outputs!)
         val validation = validator.validateAction(translated)
 
         val record = when (validation) {
             is CommandValidationResult.Prohibited -> {
                 validator.markProcessed(command.commandId, command.telegramUpdateId)
                 onProcessed?.invoke(command.commandId, command.telegramUpdateId)
+                contextTracker.clear()
                 transition(CommandStatus.UNSUPPORTED)
                 CommandExecutionRecord(
                     commandId = command.commandId,
@@ -132,6 +203,9 @@ class CommandPipeline @Inject constructor(
                     resultMessage = securityValidator.redactSecrets(validation.reason),
                     statusHistory = statusHistory.toList(),
                     timestampEpochMs = timeProvider.nowEpochMs(),
+                    languageTag = lidResult.languageTag,
+                    translationSource = translationSource,
+                    requiresConfirmation = translated.requiresConfirmation,
                 )
             }
             is CommandValidationResult.Invalid -> {
@@ -148,15 +222,52 @@ class CommandPipeline @Inject constructor(
                     resultMessage = securityValidator.redactSecrets(validation.reason),
                     statusHistory = statusHistory.toList(),
                     timestampEpochMs = timeProvider.nowEpochMs(),
+                    languageTag = lidResult.languageTag,
+                    translationSource = translationSource,
+                    requiresConfirmation = translated.requiresConfirmation,
                 )
             }
             CommandValidationResult.Valid -> {
-                // Record processed durably before executing so crashes/retries cannot double-run.
                 validator.markProcessed(command.commandId, command.telegramUpdateId)
                 onProcessed?.invoke(command.commandId, command.telegramUpdateId)
                 transition(CommandStatus.EXECUTING)
                 val outcome = try {
-                    executor.execute(translated.action)
+                    when (val action = translated.action) {
+                        CommandAction.ShowCommandHistory -> buildHistoryOutcome()
+                        CommandAction.RepeatLastCommand -> {
+                            val previous = lastEligibleAction
+                            if (previous == null) {
+                                ExecutionOutcome(
+                                    status = CommandStatus.UNSUPPORTED,
+                                    message = "No eligible previous command to repeat yet. Send a command first.",
+                                )
+                            } else {
+                                executor.execute(previous)
+                            }
+                        }
+                        CommandAction.EmergencyStop -> {
+                            lastEligibleAction = null
+                            contextTracker.clear()
+                            executor.execute(action)
+                        }
+                        CommandAction.Disconnect -> {
+                            lastEligibleAction = null
+                            contextTracker.clear()
+                            executor.execute(action)
+                        }
+                        else -> {
+                            val result = executor.execute(action)
+                            if (isRepeatableAction(action) &&
+                                (result.status == CommandStatus.SUCCESS || result.status == CommandStatus.WAITING_FOR_PERMISSION)
+                            ) {
+                                lastEligibleAction = action
+                                contextTracker.recordAction(action)
+                            } else if (action is CommandAction.Ambiguous) {
+                                contextTracker.clear()
+                            }
+                            result
+                        }
+                    }
                 } catch (e: Exception) {
                     ExecutionOutcome(
                         status = CommandStatus.FAILED,
@@ -176,6 +287,10 @@ class CommandPipeline @Inject constructor(
                     resultMessage = securityValidator.redactSecrets(outcome.message),
                     statusHistory = statusHistory.toList(),
                     timestampEpochMs = timeProvider.nowEpochMs(),
+                    outcomeCode = outcome.outcomeCode,
+                    languageTag = lidResult.languageTag,
+                    translationSource = translationSource,
+                    requiresConfirmation = translated.requiresConfirmation || outcome.requiresUserInteraction,
                 )
             }
             is CommandValidationResult.Unauthorized,
@@ -192,14 +307,14 @@ class CommandPipeline @Inject constructor(
                     resultMessage = "Command cancelled.",
                     statusHistory = statusHistory.toList(),
                     timestampEpochMs = timeProvider.nowEpochMs(),
+                    languageTag = lidResult.languageTag,
+                    translationSource = translationSource,
                 )
             }
         }
 
         appendRecord(record)
 
-        // Separate Telegram response channel — ONLY authorized owner chat receives result,
-        // and the result is NEVER fed back into the translator.
         if (responseSender != null) {
             val reply = formatTelegramReply(record)
             runCatching {
@@ -214,6 +329,25 @@ class CommandPipeline @Inject constructor(
         validator.hydrateProcessedIds(commandIds, updateIds)
     }
 
+    private fun shouldTryContextFollowUp(offlineTranslated: TranslatedCommand): Boolean = when (offlineTranslated.action) {
+        is CommandAction.Unknown,
+        is CommandAction.OpenApp,
+        is CommandAction.Ambiguous,
+        -> true
+        else -> false
+    }
+
+    private fun shouldInvokeCloudFallback(localCandidate: TranslatedCommand): Boolean {
+        if (!cloudProvider.isEnabled) return false
+        return when (localCandidate.action) {
+            is CommandAction.Prohibited,
+            is CommandAction.Ambiguous,
+            -> false
+            is CommandAction.Unknown -> true
+            else -> localCandidate.confidence < CloudIntelligenceConfig.DEFAULT_MIN_OFFLINE_CONFIDENCE
+        }
+    }
+
     private fun appendRecord(record: CommandExecutionRecord) {
         historyFlow.update { current ->
             (listOf(record) + current).take(MAX_HISTORY)
@@ -221,7 +355,40 @@ class CommandPipeline @Inject constructor(
     }
 
     private fun formatTelegramReply(record: CommandExecutionRecord): String {
-        return "[${record.status.name}] (${record.actionName})\n${record.resultMessage}"
+        val codeSuffix = record.outcomeCode?.takeIf { it.isNotBlank() && it != record.status.name }
+            ?.let { " / $it" }
+            .orEmpty()
+        return "[${record.status.name}$codeSuffix] (${record.actionName})\n${record.resultMessage}"
+    }
+
+    private fun isRepeatableAction(action: CommandAction): Boolean = when (action) {
+        is CommandAction.RequestUninstallApp,
+        CommandAction.Disconnect,
+        is CommandAction.Prohibited,
+        is CommandAction.Ambiguous,
+        is CommandAction.Unknown,
+        is CommandAction.UiElementInteractionUnsupported,
+        CommandAction.FileOperationUnsupported,
+        CommandAction.EmergencyStop,
+        CommandAction.RepeatLastCommand,
+        CommandAction.ShowCommandHistory,
+        CommandAction.Help,
+        -> false
+        else -> true
+    }
+
+    private fun buildHistoryOutcome(): ExecutionOutcome {
+        val recent = historyFlow.value.take(8)
+        if (recent.isEmpty()) {
+            return ExecutionOutcome(CommandStatus.SUCCESS, "No command history recorded in this session yet.")
+        }
+        val lines = recent.mapIndexed { idx, rec ->
+            "${idx + 1}. [${rec.status.name}] ${rec.actionName} — ${rec.sanitizedCommandText.take(40)}"
+        }.joinToString("\n")
+        return ExecutionOutcome(
+            status = CommandStatus.SUCCESS,
+            message = "Recent commands (${recent.size}):\n$lines",
+        )
     }
 
     private companion object {

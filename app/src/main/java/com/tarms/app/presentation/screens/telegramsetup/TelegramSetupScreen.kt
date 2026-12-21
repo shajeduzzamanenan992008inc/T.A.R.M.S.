@@ -87,6 +87,7 @@ fun TelegramSetupScreen(
         onToggleTokenVisibility = viewModel::toggleTokenVisibility,
         onConnectClick = { viewModel.connectBot(onConnectedNavigateToDashboard) },
         onDisconnectClick = viewModel::disconnectBot,
+        onConnectWithSecretClick = { viewModel.connectWithSecret(onConnectedNavigateToDashboard) },
     )
 }
 
@@ -99,6 +100,7 @@ fun TelegramSetupContent(
     onToggleTokenVisibility: () -> Unit,
     onConnectClick: () -> Unit,
     onDisconnectClick: () -> Unit,
+    onConnectWithSecretClick: () -> Unit = {},
 ) {
     val isConnected = state.connectionStatus is TelegramConnectionStatus.Connected
     val isConnecting = state.isConnecting || state.connectionStatus is TelegramConnectionStatus.Connecting
@@ -355,6 +357,24 @@ fun TelegramSetupContent(
                         modifier = Modifier.fillMaxWidth(),
                         testTag = "telegram_connect_button",
                     )
+
+                    if (state.hasConfiguredSecret) {
+                        Text(
+                            text = stringResource(R.string.label_secret_configured_hint),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.testTag("telegram_secret_hint"),
+                        )
+                        TARMSButton(
+                            label = stringResource(R.string.action_connect_with_secret),
+                            onClick = onConnectWithSecretClick,
+                            style = TarmsButtonStyle.SECONDARY,
+                            enabled = !isBusy,
+                            icon = Icons.Outlined.Key,
+                            modifier = Modifier.fillMaxWidth(),
+                            testTag = "telegram_connect_secret_button",
+                        )
+                    }
                 }
             }
 

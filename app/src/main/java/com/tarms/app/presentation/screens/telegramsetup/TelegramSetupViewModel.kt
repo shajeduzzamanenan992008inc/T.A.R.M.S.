@@ -3,6 +3,7 @@ package com.tarms.app.presentation.screens.telegramsetup
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.tarms.app.core.common.AppResult
+import com.tarms.app.core.config.AppConfig
 import com.tarms.app.domain.model.TelegramConnectionStatus
 import com.tarms.app.domain.repository.TelegramConnectionRepository
 import com.tarms.app.domain.usecase.ConnectTelegramBotUseCase
@@ -26,6 +27,7 @@ data class TelegramSetupUiState(
     val connectionStatus: TelegramConnectionStatus = TelegramConnectionStatus.Disconnected(),
     val validationError: String? = null,
     val statusMessage: String? = null,
+    val hasConfiguredSecret: Boolean = false,
 )
 
 @HiltViewModel
@@ -50,11 +52,14 @@ class TelegramSetupViewModel @Inject constructor(
             connectionStatus = connState,
             validationError = form.validationError,
             statusMessage = form.statusMessage,
+            hasConfiguredSecret = AppConfig.resolveConfiguredTelegramSecret() != null,
         )
     }.stateIn(
         scope = viewModelScope,
         started = SharingStarted.WhileSubscribed(5_000),
-        initialValue = TelegramSetupUiState(),
+        initialValue = TelegramSetupUiState(
+            hasConfiguredSecret = AppConfig.resolveConfiguredTelegramSecret() != null,
+        ),
     )
 
     fun onBotTokenChanged(value: String) {
@@ -87,6 +92,61 @@ class TelegramSetupViewModel @Inject constructor(
 
         viewModelScope.launch {
             when (val result = connectTelegramBotUseCase(current.botToken, current.chatId)) {
+                is AppResult.Success -> {
+                    formState.update {
+                        it.copy(
+                            botToken = "",
+                            chatId = "",
+                            isTokenVisible = false,
+                            isConnecting = false,
+                            validationError = null,
+                            statusMessage = "Connected to @${result.data.botUsername}.",
+                        )
+                    }
+                    onConnected()
+                }
+                is AppResult.Failure -> {
+                    formState.update {
+                        it.copy(
+                            isConnecting = false,
+                            validationError = result.message,
+                            statusMessage = null,
+                        )
+                    }
+                }
+            }
+        }
+    }
+
+    fun connectWithSecret(onConnected: () -> Unit) {
+        val secretCredentials = AppConfig.resolveConfiguredTelegramSecret()
+        if (secretCredentials == null) {
+            formState.update {
+                it.copy(
+                    validationError = "App secrets TELEGRAM_BOT_TOKEN and TELEGRAM_CHAT_ID are not configured. Add them in the AI Studio Secrets panel.",
+                    statusMessage = null,
+                )
+            }
+            return
+        }
+
+        var acquired = false
+        formState.update { current ->
+            if (current.isConnecting || current.isDisconnecting) {
+                current
+            } else {
+                acquired = true
+                current.copy(
+                    isConnecting = true,
+                    validationError = null,
+                    statusMessage = "Verifying configured app secret bot token (getMe) and chat access…",
+                )
+            }
+        }
+        if (!acquired) return
+
+        viewModelScope.launch {
+            when (val result = connectTelegramBotUseCase(secretCredentials.botToken, secretCredentials.chatId)) {
                 is AppResult.Success -> {
                     formState.update {
                         it.copy(

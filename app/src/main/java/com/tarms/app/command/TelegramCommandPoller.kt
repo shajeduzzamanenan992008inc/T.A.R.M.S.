@@ -342,6 +342,17 @@ class TelegramCommandPoller @Inject constructor(
         return (seconds.coerceAtLeast(1L) * 1_000L).coerceAtMost(MAX_RETRY_AFTER_MS)
     }
 
+    suspend fun notifyOwner(message: String): Boolean {
+        val metadata = prefs.telegramMetadataFlow.first()
+        val creds = credentialVault.load()
+        if (!metadata.isConnected || creds == null || creds.botToken.isBlank() || creds.chatId.isBlank()) {
+            return false
+        }
+        val base = telegramApiBaseUrl.trimEnd('/')
+        val ownerChatId = creds.chatId.trim()
+        return sendTelegramReply(base, creds.botToken, ownerChatId, message)
+    }
+
     internal fun resetHydrationForTest() {
         hydrated = false
         nextOffset = null

@@ -18,6 +18,7 @@ data class ScreenShareState(
     val startedAtEpochMs: Long? = null,
     val statusText: String = "Guided screen share is off.",
     val lastError: String? = null,
+    val isPendingStart: Boolean = false,
 )
 
 interface ScreenShareController {
@@ -69,6 +70,7 @@ class AndroidScreenShareController @Inject constructor(
         if (resultCode != Activity.RESULT_OK || data == null || sessionId.isBlank()) {
             mutableState.value = ScreenShareState(
                 isSharing = false,
+                isPendingStart = false,
                 statusText = "Guided screen share is off.",
                 lastError = "System screen capture consent was denied or cancelled.",
             )
@@ -81,26 +83,33 @@ class AndroidScreenShareController @Inject constructor(
             sessionId = sessionId,
         )
         mutableState.value = ScreenShareState(
-            isSharing = true,
+            isSharing = false,
+            isPendingStart = true,
             sessionId = sessionId,
-            startedAtEpochMs = timeProvider.nowEpochMs(),
+            startedAtEpochMs = null,
             statusText = "Starting MediaProjection foreground session…",
             lastError = null,
         )
-        ContextCompat.startForegroundService(context, intent)
-        return true
+        return try {
+            ContextCompat.startForegroundService(context, intent)
+            true
+        } catch (e: Exception) {
+            markFailed(e.message ?: "Android blocked starting the screen share foreground service.")
+            false
+        }
     }
 
     override fun stopSharing(reason: String) {
-        val wasSharing = mutableState.value.isSharing
+        val wasActiveOrPending = mutableState.value.isSharing || mutableState.value.isPendingStart
         mutableState.value = ScreenShareState(
             isSharing = false,
+            isPendingStart = false,
             sessionId = null,
             startedAtEpochMs = null,
             statusText = reason,
             lastError = null,
         )
-        if (wasSharing) {
+        if (wasActiveOrPending) {
             runCatching {
                 context.startService(ScreenShareForegroundService.createStopIntent(context, reason))
             }
@@ -110,6 +119,7 @@ class AndroidScreenShareController @Inject constructor(
     internal fun markStarted(sessionId: String) {
         mutableState.value = ScreenShareState(
             isSharing = true,
+            isPendingStart = false,
             sessionId = sessionId,
             startedAtEpochMs = timeProvider.nowEpochMs(),
             statusText = "Guided screen share active with foreground notification (zero disk capture).",
@@ -120,6 +130,7 @@ class AndroidScreenShareController @Inject constructor(
     internal fun markFailed(error: String) {
         mutableState.value = ScreenShareState(
             isSharing = false,
+            isPendingStart = false,
             sessionId = null,
             startedAtEpochMs = null,
             statusText = "Guided screen share stopped.",
@@ -130,6 +141,7 @@ class AndroidScreenShareController @Inject constructor(
     internal fun markStopped(reason: String) {
         mutableState.value = ScreenShareState(
             isSharing = false,
+            isPendingStart = false,
             sessionId = null,
             startedAtEpochMs = null,
             statusText = reason,

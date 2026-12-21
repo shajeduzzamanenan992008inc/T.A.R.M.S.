@@ -19,6 +19,8 @@
     <string name="cd_show_token">Show bot token</string>
     <string name="cd_hide_token">Hide bot token</string>
     <string name="action_connect_bot">Connect Bot</string>
+    <string name="action_connect_with_secret">Connect Using App Secret</string>
+    <string name="label_secret_configured_hint">Bot credentials are configured via app secrets and ready to verify.</string>
     <string name="action_disconnect_bot">Disconnect Bot</string>
     <string name="disconnect_bot_dialog_title">Disconnect Telegram Bot?</string>
     <string name="disconnect_bot_dialog_body">Disconnecting stops active Telegram communication and removes the saved Bot Token, Chat ID, and connection state from this device. You will need to connect a bot again to use Telegram-dependent features.</string>

@@ -272,9 +272,13 @@ class CommandIntelligenceViewModel @Inject constructor(
         if (resultCode == Activity.RESULT_OK && data != null) {
             val started = screenShareController.startSharing(resultCode, data, sessionId)
             noticeState.value = if (started) {
-                "Guided screen share started with persistent foreground notification."
+                if (screenShareController.state.value.isSharing) {
+                    "Guided screen share active with persistent foreground notification."
+                } else {
+                    "Starting guided screen share foreground session…"
+                }
             } else {
-                "Unable to start screen share."
+                screenShareController.state.value.lastError ?: "Unable to start screen share."
             }
         } else {
             noticeState.value = "Screen share consent cancelled by owner."

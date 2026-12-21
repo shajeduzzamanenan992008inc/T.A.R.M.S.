@@ -18,6 +18,14 @@ import com.tarms.app.control.controllers.ScreenSessionController
 import com.tarms.app.control.controllers.SystemSettingsController
 import com.tarms.app.intelligence.AiCommandTranslator
 import com.tarms.app.intelligence.OnDeviceAiCommandTranslator
+import com.tarms.app.intelligence.cloud.CloudCommandIntelligenceProvider
+import com.tarms.app.intelligence.cloud.CloudIntelligenceConfig
+import com.tarms.app.intelligence.cloud.OkHttpCloudIntelligenceProvider
+import com.tarms.app.intelligence.lid.CharNgramBanglishClassifier
+import com.tarms.app.intelligence.lid.CloudLanguageFallback
+import com.tarms.app.intelligence.lid.MlKitLanguageIdentifier
+import com.tarms.app.intelligence.lid.NativeScriptLanguageIdentifier
+import com.tarms.app.intelligence.lid.NoOpCloudLanguageFallback
 import com.tarms.app.core.common.SystemTimeProvider
 import com.tarms.app.core.common.TimeProvider
 import com.tarms.app.core.config.AppConfig
@@ -97,6 +105,20 @@ object NetworkAndConfigModule {
     @Provides
     @Singleton
     fun provideAiCommandTranslator(): AiCommandTranslator = OnDeviceAiCommandTranslator()
+
+    @Provides
+    @Singleton
+    fun provideBanglishClassifier(): CharNgramBanglishClassifier = CharNgramBanglishClassifier.Default
+
+    @Provides
+    @Singleton
+    fun provideCloudLanguageFallback(): CloudLanguageFallback = NoOpCloudLanguageFallback
+
+    @Provides
+    @Singleton
+    fun provideCloudIntelligenceConfig(): CloudIntelligenceConfig = CloudIntelligenceConfig(
+        enabled = false,
+    )
 
     @Provides
     @Singleton
@@ -330,4 +352,16 @@ abstract class BindingsModule {
     abstract fun bindDiagnosticsActionController(
         impl: AndroidDiagnosticsActionController,
     ): DiagnosticsActionController
+
+    @Binds
+    @Singleton
+    abstract fun bindNativeScriptLanguageIdentifier(
+        impl: MlKitLanguageIdentifier,
+    ): NativeScriptLanguageIdentifier
+
+    @Binds
+    @Singleton
+    abstract fun bindCloudCommandIntelligenceProvider(
+        impl: OkHttpCloudIntelligenceProvider,
+    ): CloudCommandIntelligenceProvider
 }

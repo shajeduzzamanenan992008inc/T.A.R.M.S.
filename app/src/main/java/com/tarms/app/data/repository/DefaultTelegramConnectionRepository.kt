@@ -2,6 +2,7 @@ package com.tarms.app.data.repository
 
 import com.tarms.app.core.common.AppResult
 import com.tarms.app.core.common.TimeProvider
+import com.tarms.app.core.config.AppConfig
 import com.tarms.app.data.preferences.TarmsPreferencesDataSource
 import com.tarms.app.domain.model.AuditCategory
 import com.tarms.app.domain.model.AuditSeverity
@@ -12,6 +13,7 @@ import com.tarms.app.domain.repository.AuditLogRepository
 import com.tarms.app.domain.repository.TelegramConnectionRepository
 import com.tarms.app.networking.TelegramVerificationService
 import com.tarms.app.security.validation.SecurityValidator
+import com.tarms.app.security.validation.ValidationResult
 import com.tarms.app.security.vault.TelegramCredentialVault
 import com.tarms.app.security.vault.TelegramCredentials
 import kotlinx.coroutines.CancellationException
@@ -56,37 +58,96 @@ class DefaultTelegramConnectionRepository @Inject constructor(
     private val operationEpoch = AtomicLong(0L)
     private val persistenceMutex = Mutex()
     private val disconnectMutex = Mutex()
+    private val autoConnectMutex = Mutex()
 
     @Volatile
     private var activeOperationJob: Job? = null
 
+    @Volatile
+    private var autoConnectAttempted = false
+
+    @Volatile
+    private var autoConnectSuppressed = false
+
     override val connectionState: Flow<TelegramConnectionStatus> = stateFlow.asStateFlow()
 
-    override suspend fun initializeFromStorage(): TelegramConnectionStatus = persistenceMutex.withLock {
-        val metadata = prefs.telegramMetadataFlow.first()
-        val credentials = credentialVault.load()
+    override suspend fun initializeFromStorage(): TelegramConnectionStatus {
+        val restoredOrDisconnected = persistenceMutex.withLock {
+            val metadata = prefs.telegramMetadataFlow.first()
+            val credentials = credentialVault.load()
 
-        if (!metadata.isConnected) {
-            if (credentials != null || credentialVault.hasCredentials()) {
-                credentialVault.clear()
+            if (!metadata.isConnected) {
+                if (credentials != null || credentialVault.hasCredentials()) {
+                    credentialVault.clear()
+                }
+                val status = TelegramConnectionStatus.Disconnected("No Telegram bot connected.")
+                stateFlow.value = status
+                return@withLock status to false
             }
-            val status = TelegramConnectionStatus.Disconnected("No Telegram bot connected.")
-            stateFlow.value = status
-            return@withLock status
+
+            if (credentials == null || credentials.botToken.isBlank() || credentials.chatId.isBlank()) {
+                // Reinstall, backup mismatch, or corrupted/missing vault key -> fail closed & clear stale metadata.
+                credentialVault.clear()
+                prefs.clearTelegramMetadata()
+                val status = TelegramConnectionStatus.Disconnected("Fresh setup required.")
+                stateFlow.value = status
+                return@withLock status to true
+            }
+
+            val connected = metadata.copy(mode = TelegramConnectionMode.DIRECT_HTTPS).toConnectedStatus()
+            stateFlow.value = connected
+            connected to true
         }
 
-        if (credentials == null || credentials.botToken.isBlank() || credentials.chatId.isBlank()) {
-            // Reinstall, backup mismatch, or corrupted/missing vault key -> fail closed & clear stale metadata.
-            credentialVault.clear()
-            prefs.clearTelegramMetadata()
-            val status = TelegramConnectionStatus.Disconnected("Fresh setup required.")
-            stateFlow.value = status
-            return@withLock status
+        val (initialStatus, skipAutoConnect) = restoredOrDisconnected
+        if (skipAutoConnect || initialStatus is TelegramConnectionStatus.Connected) {
+            return initialStatus
         }
 
-        val connected = metadata.copy(mode = TelegramConnectionMode.DIRECT_HTTPS).toConnectedStatus()
-        stateFlow.value = connected
-        connected
+        if (autoConnectSuppressed) {
+            return initialStatus
+        }
+
+        val secretCreds = AppConfig.resolveConfiguredTelegramSecret() ?: return initialStatus
+        return autoConnectMutex.withLock {
+            val currentState = stateFlow.value
+            val isAlreadyPersistedConnected = persistenceMutex.withLock {
+                prefs.telegramMetadataFlow.first().isConnected
+            }
+            if (currentState is TelegramConnectionStatus.Connected || isAlreadyPersistedConnected) {
+                return@withLock currentState
+            }
+            if (autoConnectAttempted || autoConnectSuppressed) {
+                return@withLock currentState
+            }
+            autoConnectAttempted = true
+
+            val tokenCheck = validator.validateTelegramBotToken(secretCreds.botToken)
+            if (tokenCheck is ValidationResult.Invalid) {
+                val safeReason = validator.redactSecrets(tokenCheck.reason)
+                val failed = TelegramConnectionStatus.Failed(tokenCheck.code, safeReason)
+                stateFlow.value = failed
+                return@withLock failed
+            }
+            val chatCheck = validator.validateTelegramChatId(secretCreds.chatId)
+            if (chatCheck is ValidationResult.Invalid) {
+                val safeReason = validator.redactSecrets(chatCheck.reason)
+                val failed = TelegramConnectionStatus.Failed(chatCheck.code, safeReason)
+                stateFlow.value = failed
+                return@withLock failed
+            }
+            if (secretCreds.chatId == secretCreds.botToken.substringBefore(':')) {
+                val failed = TelegramConnectionStatus.Failed(
+                    code = "CHAT_ID_IS_BOT_ID",
+                    message = "Configured TELEGRAM_CHAT_ID matches the bot's own ID. Set your personal User ID or group Chat ID (-100…) in app secrets.",
+                )
+                stateFlow.value = failed
+                return@withLock failed
+            }
+
+            connect(secretCreds.botToken, secretCreds.chatId)
+            stateFlow.value
+        }
     }
 
     override suspend fun connect(
@@ -260,6 +321,8 @@ class DefaultTelegramConnectionRepository @Inject constructor(
     }
 
     override suspend fun disconnect(reason: String) {
+        // Suppress secret auto-reconnect for the remainder of this session after an explicit disconnect.
+        autoConnectSuppressed = true
         // Immediately advance epoch so any in-flight verification cannot commit credentials afterwards.
         operationEpoch.incrementAndGet()
         disconnectMutex.withLock {

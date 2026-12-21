@@ -45,6 +45,10 @@ enum class SettingsSection(val label: String) {
     STORAGE("Storage Settings"),
     APPS("App Settings"),
     ACCESSIBILITY("Accessibility Settings"),
+    MOBILE_DATA("Mobile Data Settings"),
+    HOTSPOT("Hotspot & Tethering Settings"),
+    DND("Do Not Disturb Settings"),
+    DARK_MODE("Dark Mode / Display Settings"),
 }
 
 sealed interface CommandAction {
@@ -86,6 +90,18 @@ sealed interface CommandAction {
         override val actionName: String = "SET_BRIGHTNESS"
     }
 
+    data class AdjustBrightness(val direction: VolumeDirection) : CommandAction {
+        override val actionName: String = "ADJUST_BRIGHTNESS"
+    }
+
+    data class SetFlashlight(val enabled: Boolean) : CommandAction {
+        override val actionName: String = "SET_FLASHLIGHT"
+    }
+
+    data class SetAutoRotation(val enabled: Boolean) : CommandAction {
+        override val actionName: String = "SET_AUTO_ROTATION"
+    }
+
     data class SetScreenTimeout(val seconds: Int) : CommandAction {
         override val actionName: String = "SET_SCREEN_TIMEOUT"
     }
@@ -100,6 +116,18 @@ sealed interface CommandAction {
 
     data class OpenAppPermissions(val appQuery: String) : CommandAction {
         override val actionName: String = "OPEN_APP_PERMISSIONS"
+    }
+
+    data class SearchApps(val appQuery: String) : CommandAction {
+        override val actionName: String = "SEARCH_APPS"
+    }
+
+    data class OpenPlayStore(val appQuery: String) : CommandAction {
+        override val actionName: String = "OPEN_PLAY_STORE"
+    }
+
+    data class RequestUninstallApp(val appQuery: String) : CommandAction {
+        override val actionName: String = "REQUEST_UNINSTALL_APP"
     }
 
     data class OpenSettings(val section: SettingsSection) : CommandAction {
@@ -184,12 +212,36 @@ sealed interface CommandAction {
         override val actionName: String = "CHECK_DIAGNOSTICS"
     }
 
+    data object CheckPermissions : CommandAction {
+        override val actionName: String = "CHECK_PERMISSIONS"
+    }
+
+    data object CheckConnectionStatus : CommandAction {
+        override val actionName: String = "CHECK_CONNECTION_STATUS"
+    }
+
+    data object ShowCommandHistory : CommandAction {
+        override val actionName: String = "SHOW_COMMAND_HISTORY"
+    }
+
+    data object EmergencyStop : CommandAction {
+        override val actionName: String = "EMERGENCY_STOP"
+    }
+
+    data object RepeatLastCommand : CommandAction {
+        override val actionName: String = "REPEAT_LAST_COMMAND"
+    }
+
     data object FileOperationUnsupported : CommandAction {
         override val actionName: String = "FILE_OPERATION"
     }
 
     data object Help : CommandAction {
         override val actionName: String = "HELP"
+    }
+
+    data object Disconnect : CommandAction {
+        override val actionName: String = "DISCONNECT"
     }
 
     data class Ambiguous(val prompt: String) : CommandAction {
@@ -208,8 +260,65 @@ sealed interface CommandAction {
 data class TranslatedCommand(
     val action: CommandAction,
     val confidence: Float,
-    val translatorEngine: String = "local-deterministic-v2",
-)
+    val translatorEngine: String = "local-deterministic-v3",
+    val requiresConfirmation: Boolean = false,
+) {
+    /**
+     * Strict structured JSON projection containing only the validated intent,
+     * typed parameters, confidence score, and confirmation flag.
+     */
+    fun toStructuredJson(): String {
+        val paramsJson = action.toParametersJson()
+        val intentName = when (val a = action) {
+            is CommandAction.SetBluetooth -> if (a.enabled) "BLUETOOTH_ON" else "BLUETOOTH_OFF"
+            is CommandAction.SetWifi -> if (a.enabled) "WIFI_ON" else "WIFI_OFF"
+            is CommandAction.SetFlashlight -> if (a.enabled) "FLASHLIGHT_ON" else "FLASHLIGHT_OFF"
+            is CommandAction.SetAutoRotation -> if (a.enabled) "AUTO_ROTATION_ON" else "AUTO_ROTATION_OFF"
+            else -> a.actionName
+        }
+        val roundedConfidence = ((confidence.coerceIn(0f, 1f) * 100).toInt() / 100.0)
+        return """{"intent":"${jsonEscape(intentName)}","parameters":$paramsJson,"confidence":$roundedConfidence,"requires_confirmation":$requiresConfirmation}"""
+    }
+
+    private fun CommandAction.toParametersJson(): String = when (this) {
+        is CommandAction.SetVolume -> """{"percent":$percent}"""
+        is CommandAction.AdjustVolume -> """{"direction":"${direction.name}"}"""
+        is CommandAction.SetStreamVolume -> """{"stream":"${stream.name}","percent":$percent}"""
+        is CommandAction.AdjustStreamVolume -> """{"stream":"${stream.name}","direction":"${direction.name}"}"""
+        is CommandAction.SetBrightness -> """{"percent":$percent}"""
+        is CommandAction.AdjustBrightness -> """{"direction":"${direction.name}"}"""
+        is CommandAction.SetScreenTimeout -> """{"seconds":$seconds}"""
+        is CommandAction.OpenApp -> """{"app":"${jsonEscape(appQuery)}"}"""
+        is CommandAction.OpenAppDetails -> """{"app":"${jsonEscape(appQuery)}"}"""
+        is CommandAction.OpenAppPermissions -> """{"app":"${jsonEscape(appQuery)}"}"""
+        is CommandAction.SearchApps -> """{"query":"${jsonEscape(appQuery)}"}"""
+        is CommandAction.OpenPlayStore -> """{"app":"${jsonEscape(appQuery)}"}"""
+        is CommandAction.RequestUninstallApp -> """{"app":"${jsonEscape(appQuery)}"}"""
+        is CommandAction.OpenSettings -> """{"section":"${section.name}"}"""
+        is CommandAction.GestureTap -> """{"x":$x,"y":$y}"""
+        is CommandAction.GestureLongPress -> """{"x":$x,"y":$y,"duration_ms":$durationMs}"""
+        is CommandAction.GestureSwipe -> """{"x1":$x1,"y1":$y1,"x2":$x2,"y2":$y2,"duration_ms":$durationMs}"""
+        is CommandAction.GestureScroll -> """{"direction":"${direction.name}"}"""
+        is CommandAction.Prohibited -> """{"category":"${jsonEscape(category)}"}"""
+        is CommandAction.Ambiguous -> """{"prompt":"${jsonEscape(prompt)}"}"""
+        is CommandAction.Unknown -> """{"reason":"${jsonEscape(reason)}"}"""
+        is CommandAction.UiElementInteractionUnsupported -> """{"reason":"${jsonEscape(reason)}"}"""
+        else -> "{}"
+    }
+
+    private fun jsonEscape(raw: String): String = buildString(raw.length) {
+        for (ch in raw) {
+            when (ch) {
+                '\\' -> append("\\\\")
+                '"' -> append("\\\"")
+                '\n' -> append("\\n")
+                '\r' -> append("\\r")
+                '\t' -> append("\\t")
+                else -> append(ch)
+            }
+        }
+    }
+}
 
 data class IncomingTelegramCommand(
     val commandId: String,
@@ -219,11 +328,25 @@ data class IncomingTelegramCommand(
     val receivedAtEpochMs: Long,
 )
 
+object OutcomeCodes {
+    const val SUCCESS = "SUCCESS"
+    const val FAILED = "FAILED"
+    const val UNSUPPORTED = "UNSUPPORTED"
+    const val PERMISSION_REQUIRED = "PERMISSION_REQUIRED"
+    const val OWNER_ACTION_REQUIRED = "OWNER_ACTION_REQUIRED"
+    const val USER_CANCELLED = "USER_CANCELLED"
+    const val NOT_FOUND = "NOT_FOUND"
+    const val AMBIGUOUS = "AMBIGUOUS"
+    const val NETWORK_ERROR = "NETWORK_ERROR"
+    const val TIMEOUT = "TIMEOUT"
+}
+
 data class ExecutionOutcome(
     val status: CommandStatus,
     val message: String,
     val requiresUserInteraction: Boolean = false,
     val missingPermission: String? = null,
+    val outcomeCode: String? = null,
 )
 
 data class CommandExecutionRecord(
@@ -236,6 +359,10 @@ data class CommandExecutionRecord(
     val resultMessage: String,
     val statusHistory: List<CommandStatus>,
     val timestampEpochMs: Long,
+    val outcomeCode: String? = null,
+    val languageTag: String? = null,
+    val translationSource: String? = null,
+    val requiresConfirmation: Boolean = false,
 )
 
 sealed interface CommandValidationResult {

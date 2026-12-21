@@ -88,6 +88,11 @@ class CommandValidator @Inject constructor(
             is CommandAction.OpenApp -> validateAppQuery(action.appQuery)
             is CommandAction.OpenAppDetails -> validateAppQuery(action.appQuery)
             is CommandAction.OpenAppPermissions -> validateAppQuery(action.appQuery)
+            is CommandAction.SearchApps -> validateAppQuery(action.appQuery)
+            is CommandAction.OpenPlayStore -> {
+                if (action.appQuery.isBlank()) CommandValidationResult.Valid else validateAppQuery(action.appQuery)
+            }
+            is CommandAction.RequestUninstallApp -> validateAppQuery(action.appQuery)
             is CommandAction.GestureTap -> {
                 if (action.x !in 0..MAX_COORDINATE || action.y !in 0..MAX_COORDINATE) {
                     CommandValidationResult.Invalid("Tap coordinates must be between 0 and $MAX_COORDINATE.")

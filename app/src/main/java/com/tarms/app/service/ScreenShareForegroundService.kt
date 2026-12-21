@@ -58,7 +58,13 @@ class ScreenShareForegroundService : Service() {
                 } else {
                     0
                 }
-                ServiceCompat.startForeground(this, NOTIFICATION_ID, notification, fgsType)
+                try {
+                    ServiceCompat.startForeground(this, NOTIFICATION_ID, notification, fgsType)
+                } catch (e: Exception) {
+                    controller.markFailed(e.message ?: "Android denied starting mediaProjection foreground service.")
+                    stopSelf()
+                    return START_NOT_STICKY
+                }
                 startProjection(resultCode, data, sessionId)
                 return START_NOT_STICKY
             }
@@ -125,7 +131,11 @@ class ScreenShareForegroundService : Service() {
     }
 
     override fun onDestroy() {
+        val hadActiveProjection = mediaProjection != null
         cleanupProjectionOnly()
+        if (hadActiveProjection || controller.state.value.isSharing || controller.state.value.isPendingStart) {
+            controller.markStopped("Guided screen share ended.")
+        }
         super.onDestroy()
     }
 

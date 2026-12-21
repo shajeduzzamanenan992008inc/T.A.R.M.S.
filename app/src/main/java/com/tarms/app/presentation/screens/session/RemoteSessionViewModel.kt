@@ -478,7 +478,11 @@ class RemoteSessionViewModel private constructor(
                     webRtcSignalingClient?.loadIceConfiguration()
                     localState.update {
                         it.copy(
-                            feedbackMessage = "Guided screen share active with foreground notification (zero disk storage).",
+                            feedbackMessage = if (screenShareController.state.value.isSharing) {
+                                "Guided screen share active with foreground notification (zero disk storage)."
+                            } else {
+                                "Starting guided screen share foreground session (zero disk storage)…"
+                            },
                             isErrorFeedback = false,
                         )
                     }
