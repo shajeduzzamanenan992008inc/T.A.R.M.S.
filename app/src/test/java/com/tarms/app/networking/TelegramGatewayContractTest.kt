@@ -143,7 +143,7 @@ class TelegramGatewayContractTest {
                 isConnected = true,
                 botId = 1234L,
                 botUsername = "tarms_bot",
-                mode = TelegramConnectionMode.BACKEND_PROXY,
+                mode = TelegramConnectionMode.DIRECT_HTTPS,
             ),
         )
         // Missing consent & unpaired -> blocked
@@ -167,7 +167,7 @@ class TelegramGatewayContractTest {
     }
 
     @Test
-    fun `gateway rejects direct-https mode, unauthenticated commands, device mismatch, disallowed actions, and forwards authorized proxy events cleanly`() = runTest {
+    fun `gateway rejects unauthenticated commands, device mismatch, disallowed actions, and forwards authorized direct-mode events cleanly`() = runTest {
         val (prefs, audit, gateway) = createGateway("gateway_auth_matrix")
         val now = fixedClock.nowEpochMs()
         prefs.saveConsent(ConsentRecord(isAccepted = true, allowDiagnosticsSharing = true, allowSessionNotifications = true, acceptedAtEpochMs = now))
@@ -203,12 +203,8 @@ class TelegramGatewayContractTest {
             expiresAtEpochMs = now + 60_000L,
         )
 
-        // Direct HTTPS mode strictly isolated from backend proxy gateway
+        // Direct HTTPS Telegram connection is supported when all authorization gates pass
         prefs.saveTelegramMetadata(TelegramConnectionMetadata(isConnected = true, mode = TelegramConnectionMode.DIRECT_HTTPS))
-        assertEquals("BACKEND_PROXY_REQUIRED", (gateway.authorizeGatewayCommand(baseCmd) as AppResult.Failure).code)
-
-        // Switch to BACKEND_PROXY mode
-        prefs.saveTelegramMetadata(TelegramConnectionMetadata(isConnected = true, mode = TelegramConnectionMode.BACKEND_PROXY))
 
         // Reject bot token leakage, unauthenticated command, device mismatch, session mismatch, disallowed covert action
         assertEquals(
@@ -276,7 +272,7 @@ class TelegramGatewayContractTest {
             ),
         )
         prefs.saveTelegramMetadata(
-            TelegramConnectionMetadata(isConnected = true, botId = 1234L, botUsername = "tarms_bot", mode = TelegramConnectionMode.BACKEND_PROXY),
+            TelegramConnectionMetadata(isConnected = true, botId = 1234L, botUsername = "tarms_bot", mode = TelegramConnectionMode.DIRECT_HTTPS),
         )
 
         val command = TelegramGatewayCommand(

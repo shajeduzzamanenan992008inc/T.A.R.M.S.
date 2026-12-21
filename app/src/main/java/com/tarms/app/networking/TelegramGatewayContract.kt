@@ -22,9 +22,9 @@ data class TelegramGatewayCommand(
  *
  * Telegram Bot connection verification and Keystore-backed credential lifecycle are handled by
  * [TelegramVerificationService] and [com.tarms.app.domain.repository.TelegramConnectionRepository].
- * Remote management commands and status events require active backend pairing, owner consent, and
- * [com.tarms.app.domain.model.TelegramConnectionMode.BACKEND_PROXY] — a Telegram Bot connection
- * alone never authorizes device access, and direct-mode tokens are never reused for backend RPCs.
+ * Remote management commands and status events require an active Telegram connection and owner
+ * consent — a Telegram Bot connection alone never authorizes device access, and bot tokens are
+ * never embedded in gateway event payloads.
  */
 interface TelegramGatewayContract {
     suspend fun publishConsentedDiagnosticSummary(

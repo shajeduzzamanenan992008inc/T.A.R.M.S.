@@ -117,7 +117,7 @@ fun TelegramSetupContent(
         TelegramConnectionStatus.Connecting ->
             "Checking Telegram bot identity (getMe), chat reachability (getChat), and safe delivery…"
         is TelegramConnectionStatus.Disconnected ->
-            "Enter your Telegram Bot Token and Chat ID. T.A.R.M.S. verifies them with Telegram over HTTPS and keeps the connection until you disconnect."
+            "Enter your Telegram Bot Token and Chat ID. Verified directly with Telegram over HTTPS and saved until you disconnect."
     }
 
     val focusManager = LocalFocusManager.current
@@ -220,6 +220,10 @@ fun TelegramSetupContent(
                     KeyValueRow(
                         key = "Transport",
                         value = connected.mode.label,
+                    )
+                    KeyValueRow(
+                        key = "Persistence",
+                        value = "Saved until you disconnect",
                     )
                 }
             }

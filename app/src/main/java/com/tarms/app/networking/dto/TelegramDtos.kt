@@ -40,6 +40,29 @@ data class SendChatActionRequestDto(
 )
 
 @Serializable
+data class SendMessageRequestDto(
+    @SerialName("chat_id")
+    val chatId: String,
+    val text: String,
+)
+
+@Serializable
+data class TelegramMessageDto(
+    @SerialName("message_id")
+    val messageId: Long = 0L,
+    val chat: TelegramChatDto = TelegramChatDto(),
+    val text: String? = null,
+    val date: Long = 0L,
+)
+
+@Serializable
+data class TelegramUpdateDto(
+    @SerialName("update_id")
+    val updateId: Long = 0L,
+    val message: TelegramMessageDto? = null,
+)
+
+@Serializable
 data class BackendTelegramConnectRequestDto(
     val botToken: String,
     val chatId: String,

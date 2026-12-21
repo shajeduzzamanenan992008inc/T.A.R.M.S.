@@ -75,7 +75,7 @@ class DefaultTelegramConnectionRepository @Inject constructor(
             return@withLock status
         }
 
-        if (credentials == null) {
+        if (credentials == null || credentials.botToken.isBlank() || credentials.chatId.isBlank()) {
             // Reinstall, backup mismatch, or corrupted/missing vault key -> fail closed & clear stale metadata.
             credentialVault.clear()
             prefs.clearTelegramMetadata()
@@ -84,20 +84,7 @@ class DefaultTelegramConnectionRepository @Inject constructor(
             return@withLock status
         }
 
-        val modeMismatch = when (metadata.mode) {
-            TelegramConnectionMode.DIRECT_HTTPS -> credentials.botToken.isBlank()
-            TelegramConnectionMode.BACKEND_PROXY -> credentials.backendProxyToken.isBlank()
-        }
-        if (modeMismatch) {
-            // Inconsistent stored credential for the recorded mode -> fail closed.
-            credentialVault.clear()
-            prefs.clearTelegramMetadata()
-            val status = TelegramConnectionStatus.Disconnected("Credential storage inconsistent. Fresh setup required.")
-            stateFlow.value = status
-            return@withLock status
-        }
-
-        val connected = metadata.toConnectedStatus()
+        val connected = metadata.copy(mode = TelegramConnectionMode.DIRECT_HTTPS).toConnectedStatus()
         stateFlow.value = connected
         connected
     }
@@ -107,10 +94,8 @@ class DefaultTelegramConnectionRepository @Inject constructor(
         rawChatId: String,
     ): AppResult<TelegramConnectionStatus.Connected> {
         return executeVerificationOperation(
-            overrideMode = null,
             rawBotToken = rawBotToken,
             rawChatId = rawChatId,
-            existingProxyToken = "",
             expectedEpoch = operationEpoch.get(),
         )
     }
@@ -119,7 +104,7 @@ class DefaultTelegramConnectionRepository @Inject constructor(
         val (epochSnapshot, meta, creds) = persistenceMutex.withLock {
             Triple(operationEpoch.get(), prefs.telegramMetadataFlow.first(), credentialVault.load())
         }
-        if (!meta.isConnected || creds == null) {
+        if (!meta.isConnected || creds == null || creds.botToken.isBlank() || creds.chatId.isBlank()) {
             persistenceMutex.withLock {
                 credentialVault.clear()
                 prefs.clearTelegramMetadata()
@@ -129,51 +114,16 @@ class DefaultTelegramConnectionRepository @Inject constructor(
             return AppResult.Failure("CREDENTIALS_MISSING", status.reason)
         }
 
-        return when (meta.mode) {
-            TelegramConnectionMode.BACKEND_PROXY -> {
-                if (creds.backendProxyToken.isBlank()) {
-                    persistenceMutex.withLock {
-                        credentialVault.clear()
-                        prefs.clearTelegramMetadata()
-                    }
-                    val status = TelegramConnectionStatus.Disconnected("Backend connection token is missing.")
-                    stateFlow.value = status
-                    return AppResult.Failure("CREDENTIALS_MISSING", status.reason)
-                }
-                executeVerificationOperation(
-                    overrideMode = TelegramConnectionMode.BACKEND_PROXY,
-                    rawBotToken = "",
-                    rawChatId = creds.chatId,
-                    existingProxyToken = creds.backendProxyToken,
-                    expectedEpoch = epochSnapshot,
-                )
-            }
-            TelegramConnectionMode.DIRECT_HTTPS -> {
-                if (creds.botToken.isBlank()) {
-                    persistenceMutex.withLock {
-                        credentialVault.clear()
-                        prefs.clearTelegramMetadata()
-                    }
-                    val status = TelegramConnectionStatus.Disconnected("Stored Telegram Bot Token is missing.")
-                    stateFlow.value = status
-                    return AppResult.Failure("CREDENTIALS_MISSING", status.reason)
-                }
-                executeVerificationOperation(
-                    overrideMode = TelegramConnectionMode.DIRECT_HTTPS,
-                    rawBotToken = creds.botToken,
-                    rawChatId = creds.chatId,
-                    existingProxyToken = "",
-                    expectedEpoch = epochSnapshot,
-                )
-            }
-        }
+        return executeVerificationOperation(
+            rawBotToken = creds.botToken,
+            rawChatId = creds.chatId,
+            expectedEpoch = epochSnapshot,
+        )
     }
 
     private suspend fun executeVerificationOperation(
-        overrideMode: TelegramConnectionMode?,
         rawBotToken: String,
         rawChatId: String,
-        existingProxyToken: String,
         expectedEpoch: Long,
     ): AppResult<TelegramConnectionStatus.Connected> {
         if (!connectInFlight.compareAndSet(false, true)) {
@@ -198,34 +148,18 @@ class DefaultTelegramConnectionRepository @Inject constructor(
                 stateFlow.value = TelegramConnectionStatus.Connecting
                 val token = rawBotToken.trim()
                 val chatId = rawChatId.trim()
-                val backendUrl = prefs.settingsFlow.first().backendEndpointUrl
 
-                val verificationResult = when (overrideMode) {
-                    TelegramConnectionMode.DIRECT_HTTPS ->
-                        verificationService.verifyDirectHttpsConnection(token, chatId)
-                    TelegramConnectionMode.BACKEND_PROXY ->
-                        verificationService.verifyBackendConnection(backendUrl, existingProxyToken, chatId)
-                    null ->
-                        verificationService.verifyAndTestConnection(token, chatId, backendUrl)
-                }
+                val verificationResult = verificationService.verifyDirectHttpsConnection(token, chatId)
 
                 when (verificationResult) {
                     is AppResult.Success -> {
                         val verified = verificationResult.data
                         val now = timeProvider.nowEpochMs()
                         val maskedChat = validator.maskChatId(chatId)
-                        val vaultPayload = if (verified.mode == TelegramConnectionMode.BACKEND_PROXY) {
-                            TelegramCredentials(
-                                botToken = "",
-                                chatId = chatId,
-                                backendProxyToken = verified.backendProxyToken,
-                            )
-                        } else {
-                            TelegramCredentials(
-                                botToken = token,
-                                chatId = chatId,
-                            )
-                        }
+                        val vaultPayload = TelegramCredentials(
+                            botToken = token,
+                            chatId = chatId,
+                        )
                         val metadata = TelegramConnectionMetadata(
                             isConnected = true,
                             botId = verified.botId,
@@ -234,7 +168,7 @@ class DefaultTelegramConnectionRepository @Inject constructor(
                             chatIdMasked = maskedChat,
                             chatTitle = verified.chatTitle,
                             chatType = verified.chatType,
-                            mode = verified.mode,
+                            mode = TelegramConnectionMode.DIRECT_HTTPS,
                             verifiedAtEpochMs = now,
                         )
 
@@ -273,7 +207,7 @@ class DefaultTelegramConnectionRepository @Inject constructor(
                             category = AuditCategory.CONNECTION,
                             severity = AuditSeverity.INFO,
                             title = "Telegram Bot Connected",
-                            detail = "Verified @${metadata.botUsername} (${metadata.mode.label}) for chat $maskedChat.",
+                            detail = "Verified @${metadata.botUsername} via ${metadata.mode.label} for chat $maskedChat.",
                         )
                         deferred.complete(AppResult.Success(connected))
                     }
@@ -336,8 +270,6 @@ class DefaultTelegramConnectionRepository @Inject constructor(
             connectInFlight.set(false)
 
             var hadActiveState = false
-            var proxyToken = ""
-            var backendUrl = ""
 
             persistenceMutex.withLock {
                 val existingCreds = credentialVault.load()
@@ -345,19 +277,9 @@ class DefaultTelegramConnectionRepository @Inject constructor(
                 hadActiveState = existingCreds != null ||
                     existingMeta.isConnected ||
                     stateFlow.value !is TelegramConnectionStatus.Disconnected
-                proxyToken = existingCreds?.backendProxyToken.orEmpty()
-                backendUrl = prefs.settingsFlow.first().backendEndpointUrl
 
                 credentialVault.clear()
                 prefs.clearTelegramMetadata()
-            }
-
-            if (proxyToken.isNotBlank()) {
-                verificationService.notifyBackendDisconnect(
-                    backendBaseUrl = backendUrl,
-                    connectionToken = proxyToken,
-                    reason = reason,
-                )
             }
 
             stateFlow.value = TelegramConnectionStatus.Disconnected(reason)
@@ -381,7 +303,7 @@ class DefaultTelegramConnectionRepository @Inject constructor(
             chatIdMasked = chatIdMasked,
             chatTitle = chatTitle,
             chatType = chatType,
-            mode = mode,
+            mode = TelegramConnectionMode.DIRECT_HTTPS,
             verifiedAtEpochMs = verifiedAtEpochMs,
         )
 }

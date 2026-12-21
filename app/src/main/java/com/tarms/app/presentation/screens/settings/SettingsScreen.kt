@@ -20,7 +20,6 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.KeyboardArrowRight
-import androidx.compose.material.icons.outlined.CloudSync
 import androidx.compose.material.icons.outlined.History
 import androidx.compose.material.icons.outlined.Info
 import androidx.compose.material.icons.outlined.LinkOff
@@ -240,7 +239,7 @@ fun SettingsContent(
             TARMSCard(modifier = Modifier.tarmsStaggeredEntrance(3)) {
                 TARMSSectionHeader(title = "Support Session Auto-Expiry", icon = Icons.Outlined.Timer)
                 Text(
-                    text = "Paired support sessions automatically terminate once this window elapses.",
+                    text = "Applies only to optional remote support sessions. Your Telegram bot connection never expires automatically.",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
@@ -367,13 +366,6 @@ fun SettingsContent(
                     onClick = onOpenPermissions,
                 )
                 SettingsNavRow(
-                    icon = Icons.Outlined.CloudSync,
-                    title = "HTTPS Backend & Connection",
-                    subtitle = settings.backendEndpointUrl.ifBlank { "No custom proxy configured (Direct HTTPS)" },
-                    testTag = "settings_connection_row",
-                    onClick = onOpenConnection,
-                )
-                SettingsNavRow(
                     icon = Icons.Outlined.Info,
                     title = "About T.A.R.M.S.",
                     subtitle = "Product identity, credits, and build specifications",
@@ -485,6 +477,7 @@ private fun TelegramConnectionSettingsCard(
                 KeyValueRow(key = "Bot Username", value = "@${status.botUsername}", monospaceValue = true)
                 KeyValueRow(key = "Chat Target", value = "${status.chatTitle} (${status.chatIdMasked})")
                 KeyValueRow(key = "Mode", value = status.mode.label)
+                KeyValueRow(key = "Expiry", value = "Never (until disconnected)")
                 KeyValueRow(key = "Verified", value = formatTimestamp(status.verifiedAtEpochMs))
 
                 TARMSActionRow(

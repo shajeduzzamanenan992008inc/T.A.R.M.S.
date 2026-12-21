@@ -201,7 +201,7 @@ class Phase3ConsistencyAndValidationRobolectricTest {
             }
         }
 
-        val pairBounds = composeRule.onNodeWithTag("dashboard_pair_button")
+        val primaryBounds = composeRule.onNodeWithTag("dashboard_telegram_primary_button")
             .performScrollTo()
             .assertIsDisplayed()
             .getUnclippedBoundsInRoot()
@@ -212,7 +212,7 @@ class Phase3ConsistencyAndValidationRobolectricTest {
 
         assertTrue(
             "Expected TARMSActionRow side-by-side alignment on tablet width",
-            revokeBounds.left >= pairBounds.right,
+            revokeBounds.left >= primaryBounds.right,
         )
     }
 

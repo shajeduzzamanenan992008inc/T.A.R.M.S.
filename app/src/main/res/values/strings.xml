@@ -29,4 +29,9 @@
     <string name="action_stop_screen_share">Stop Sharing</string>
     <string name="footer_subtitle">Remote device management</string>
     <string name="cd_tarms_footer">T.A.R.M.S. Remote device management footer</string>
+    <string name="accessibility_service_label">T.A.R.M.S. Remote Navigation</string>
+    <string name="accessibility_service_summary">Executes owner-requested Back, Home, and Lock global actions only.</string>
+    <string name="accessibility_service_description">Used exclusively to execute explicit owner-authorized global actions (Back, Home, and Lock Screen) triggered from your connected Telegram bot. Screen content retrieval, event reading, and keystroke monitoring are permanently disabled.</string>
+    <string name="device_admin_label">T.A.R.M.S. Device Lock</string>
+    <string name="device_admin_description">Allows your connected Telegram bot to lock this device screen when explicitly requested. Cannot wipe data, reset passwords, or monitor device content.</string>
 </resources>

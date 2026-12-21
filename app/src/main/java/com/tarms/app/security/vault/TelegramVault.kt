@@ -21,7 +21,6 @@ import javax.inject.Singleton
 data class TelegramCredentials(
     val botToken: String = "",
     val chatId: String = "",
-    val backendProxyToken: String = "",
 )
 
 interface VaultCryptoEngine {
@@ -182,7 +181,7 @@ class KeystoreTelegramCredentialVault @Inject constructor(
             return try {
                 val payload = String(plaintext, Charsets.UTF_8)
                 val creds = json.decodeFromString<TelegramCredentials>(payload)
-                if (creds.chatId.isBlank() || (creds.botToken.isBlank() && creds.backendProxyToken.isBlank())) {
+                if (creds.chatId.isBlank() || creds.botToken.isBlank()) {
                     null
                 } else {
                     creds

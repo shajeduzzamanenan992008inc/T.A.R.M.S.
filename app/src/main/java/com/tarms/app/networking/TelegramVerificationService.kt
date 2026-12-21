@@ -1,18 +1,11 @@
 package com.tarms.app.networking
 
 import com.tarms.app.core.common.AppResult
-import com.tarms.app.core.config.AppConfig
 import com.tarms.app.domain.model.TelegramConnectionMode
-import com.tarms.app.networking.api.TarmsBackendApi
 import com.tarms.app.networking.api.TelegramBotApi
-import com.tarms.app.networking.dto.BackendTelegramConnectRequestDto
-import com.tarms.app.networking.dto.BackendTelegramConnectResponseDto
-import com.tarms.app.networking.dto.BackendTelegramDisconnectRequestDto
-import com.tarms.app.networking.dto.BackendTelegramVerifyRequestDto
 import com.tarms.app.networking.dto.SendChatActionRequestDto
 import com.tarms.app.networking.dto.TelegramApiResponse
 import com.tarms.app.security.validation.SecurityValidator
-import com.tarms.app.security.validation.ValidationResult
 import kotlinx.coroutines.delay
 import kotlinx.serialization.json.Json
 import retrofit2.Response
@@ -28,38 +21,18 @@ data class VerifiedTelegramDetails(
     val botDisplayName: String,
     val chatTitle: String,
     val chatType: String,
-    val mode: TelegramConnectionMode,
-    val backendProxyToken: String = "",
+    val mode: TelegramConnectionMode = TelegramConnectionMode.DIRECT_HTTPS,
 )
 
 interface TelegramVerificationService {
-    suspend fun verifyAndTestConnection(
-        botToken: String,
-        chatId: String,
-        backendBaseUrl: String,
-    ): AppResult<VerifiedTelegramDetails>
-
     suspend fun verifyDirectHttpsConnection(
         botToken: String,
         chatId: String,
-    ): AppResult<VerifiedTelegramDetails> = verifyAndTestConnection(botToken, chatId, "")
-
-    suspend fun verifyBackendConnection(
-        backendBaseUrl: String,
-        connectionToken: String,
-        chatId: String,
     ): AppResult<VerifiedTelegramDetails>
-
-    suspend fun notifyBackendDisconnect(
-        backendBaseUrl: String,
-        connectionToken: String,
-        reason: String,
-    )
 }
 
 @Singleton
 class DefaultTelegramVerificationService @Inject constructor(
-    private val backendApi: TarmsBackendApi,
     private val telegramBotApi: TelegramBotApi,
     private val validator: SecurityValidator,
     private val json: Json,
@@ -73,167 +46,7 @@ class DefaultTelegramVerificationService @Inject constructor(
     /** Base backoff between transient retries; grows linearly per attempt. */
     internal var transientRetryDelayMs: Long = 400L
 
-    override suspend fun verifyAndTestConnection(
-        botToken: String,
-        chatId: String,
-        backendBaseUrl: String,
-    ): AppResult<VerifiedTelegramDetails> {
-        val cleanBackend = backendBaseUrl.trim().trimEnd('/')
-        return if (cleanBackend.isNotEmpty()) {
-            verifyViaBackendProxy(cleanBackend, botToken, chatId)
-        } else {
-            verifyViaDirectHttps(botToken, chatId)
-        }
-    }
-
     override suspend fun verifyDirectHttpsConnection(
-        botToken: String,
-        chatId: String,
-    ): AppResult<VerifiedTelegramDetails> = verifyViaDirectHttps(botToken, chatId)
-
-    override suspend fun verifyBackendConnection(
-        backendBaseUrl: String,
-        connectionToken: String,
-        chatId: String,
-    ): AppResult<VerifiedTelegramDetails> {
-        val cleanBackend = backendBaseUrl.trim().trimEnd('/')
-        if (cleanBackend.isEmpty()) {
-            return AppResult.Failure(
-                code = "BACKEND_PROXY_NOT_CONFIGURED",
-                message = "HTTPS backend proxy URL is no longer configured. Reconnect or restore the proxy endpoint.",
-            )
-        }
-        val check = validator.validateHttpsEndpoint(cleanBackend)
-        if (check is ValidationResult.Invalid) {
-            return AppResult.Failure(check.code, check.reason)
-        }
-        if (connectionToken.isBlank()) {
-            return AppResult.Failure(
-                code = "TOKEN_REVOKED_OR_UNAUTHORIZED",
-                message = "Stored backend connection token is missing. Reconnect your Telegram bot.",
-            )
-        }
-        return try {
-            val response = backendApi.verifyTelegramConnection(
-                url = "$cleanBackend/v1/telegram/verify",
-                request = BackendTelegramVerifyRequestDto(
-                    connectionToken = connectionToken,
-                    chatId = chatId,
-                    clientProtocolVersion = AppConfig.CLIENT_PROTOCOL_VERSION,
-                ),
-            )
-            mapBackendVerifyResponse(response, fallbackToken = connectionToken)
-        } catch (e: Exception) {
-            mapNetworkException(e)
-        }
-    }
-
-    override suspend fun notifyBackendDisconnect(
-        backendBaseUrl: String,
-        connectionToken: String,
-        reason: String,
-    ) {
-        val cleanBackend = backendBaseUrl.trim().trimEnd('/')
-        if (cleanBackend.isEmpty() || connectionToken.isBlank()) return
-        if (validator.validateHttpsEndpoint(cleanBackend) !is ValidationResult.Valid) return
-        try {
-            backendApi.disconnectTelegram(
-                url = "$cleanBackend/v1/telegram/disconnect",
-                request = BackendTelegramDisconnectRequestDto(
-                    connectionToken = connectionToken,
-                    reason = reason,
-                ),
-            )
-        } catch (_: Exception) {
-            // Local credential cleanup always proceeds even if remote server is unreachable.
-        }
-    }
-
-    private suspend fun verifyViaBackendProxy(
-        backendBaseUrl: String,
-        botToken: String,
-        chatId: String,
-    ): AppResult<VerifiedTelegramDetails> = retryTransientFailures {
-        attemptBackendProxy(backendBaseUrl, botToken, chatId)
-    }
-
-    private suspend fun attemptBackendProxy(
-        backendBaseUrl: String,
-        botToken: String,
-        chatId: String,
-    ): AppResult<VerifiedTelegramDetails> {
-        val check = validator.validateHttpsEndpoint(backendBaseUrl)
-        if (check is ValidationResult.Invalid) {
-            return AppResult.Failure(check.code, check.reason)
-        }
-        return try {
-            val response = backendApi.connectTelegram(
-                url = "$backendBaseUrl/v1/telegram/connect",
-                request = BackendTelegramConnectRequestDto(
-                    botToken = botToken,
-                    chatId = chatId,
-                    clientProtocolVersion = AppConfig.CLIENT_PROTOCOL_VERSION,
-                ),
-            )
-            mapBackendVerifyResponse(response, fallbackToken = "")
-        } catch (e: Exception) {
-            mapNetworkException(e)
-        }
-    }
-
-    private fun mapBackendVerifyResponse(
-        response: Response<BackendTelegramConnectResponseDto>,
-        fallbackToken: String,
-    ): AppResult<VerifiedTelegramDetails> {
-        val body = response.body()
-        if (response.isSuccessful && body != null && body.verified) {
-            val tokenToUse = body.connectionToken.ifBlank { fallbackToken }
-            if (tokenToUse.isBlank()) {
-                return AppResult.Failure(
-                    code = "BACKEND_TOKEN_MISSING",
-                    message = "Backend proxy verified the bot but did not return a valid session token.",
-                )
-            }
-            return AppResult.Success(
-                VerifiedTelegramDetails(
-                    botId = body.botId,
-                    botUsername = body.botUsername.ifBlank { "verified_bot" },
-                    botDisplayName = body.botDisplayName.ifBlank { "T.A.R.M.S. Bot" },
-                    chatTitle = body.chatTitle.ifBlank { "Authorized Chat" },
-                    chatType = body.chatType.ifBlank { "private" },
-                    mode = TelegramConnectionMode.BACKEND_PROXY,
-                    backendProxyToken = tokenToUse,
-                ),
-            )
-        }
-        val errorMsg = body?.message?.takeIf { it.isNotBlank() }
-            ?: extractBackendErrorMessage(response)
-            ?: "Backend proxy rejected Telegram verification (HTTP ${response.code()})."
-        val safeMsg = validator.redactSecrets(errorMsg)
-        val isRevoked = response.code() == 401 || response.code() == 403 || (body != null && !body.verified && response.isSuccessful)
-        return AppResult.Failure(
-            code = if (isRevoked) "TOKEN_REVOKED_OR_UNAUTHORIZED" else "PROXY_VERIFICATION_FAILED",
-            message = safeMsg,
-        )
-    }
-
-    private fun extractBackendErrorMessage(
-        response: Response<BackendTelegramConnectResponseDto>,
-    ): String? {
-        val errorJson = try {
-            response.errorBody()?.string()
-        } catch (_: Exception) {
-            null
-        } ?: return null
-        if (errorJson.isBlank()) return null
-        return try {
-            json.decodeFromString<BackendTelegramConnectResponseDto>(errorJson).message.takeIf { it.isNotBlank() }
-        } catch (_: Exception) {
-            null
-        }
-    }
-
-    private suspend fun verifyViaDirectHttps(
         botToken: String,
         chatId: String,
     ): AppResult<VerifiedTelegramDetails> = retryTransientFailures {
@@ -357,10 +170,10 @@ class DefaultTelegramVerificationService @Inject constructor(
 
     private fun mapNetworkException(e: Exception): AppResult.Failure {
         val safeMessage = when (e) {
-            is SocketTimeoutException -> "Connection timed out while contacting Telegram verification service."
-            is UnknownHostException -> "Unable to resolve verification host. Check internet connectivity."
+            is SocketTimeoutException -> "Connection timed out while contacting Telegram."
+            is UnknownHostException -> "Unable to resolve api.telegram.org. Check internet connectivity."
             is IOException -> validator.redactSecrets(
-                e.message ?: "HTTPS network failure during verification.",
+                e.message ?: "HTTPS network failure during Telegram verification.",
             )
             else -> validator.redactSecrets(
                 e.message ?: "Unexpected verification error.",

@@ -4,8 +4,7 @@ import kotlinx.serialization.Serializable
 
 @Serializable
 enum class TelegramConnectionMode(val label: String) {
-    DIRECT_HTTPS("Encrypted Direct HTTPS"),
-    BACKEND_PROXY("Authenticated Backend Proxy"),
+    DIRECT_HTTPS("Direct HTTPS (Telegram Bot API)"),
 }
 
 @Serializable

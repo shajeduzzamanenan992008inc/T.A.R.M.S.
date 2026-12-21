@@ -1,5 +1,9 @@
 package com.tarms.app.di
 
+import com.tarms.app.command.AndroidActionExecutor
+import com.tarms.app.command.CommandTranslator
+import com.tarms.app.command.DefaultAndroidActionExecutor
+import com.tarms.app.command.LocalNaturalLanguageCommandTranslator
 import com.tarms.app.core.common.SystemTimeProvider
 import com.tarms.app.core.common.TimeProvider
 import com.tarms.app.core.config.AppConfig
@@ -9,6 +13,8 @@ import com.tarms.app.core.diagnostics.AndroidNetworkDiagnosticsProvider
 import com.tarms.app.core.diagnostics.AppInventoryProvider
 import com.tarms.app.core.diagnostics.DeviceDiagnosticsProvider
 import com.tarms.app.core.diagnostics.NetworkDiagnosticsProvider
+import com.tarms.app.core.permissions.AndroidPermissionReadinessChecker
+import com.tarms.app.core.permissions.PermissionReadinessChecker
 import com.tarms.app.data.repository.DefaultAdvancedManagementRepository
 import com.tarms.app.data.repository.DefaultAuditLogRepository
 import com.tarms.app.data.repository.DefaultConnectionRepository
@@ -252,4 +258,22 @@ abstract class BindingsModule {
     abstract fun bindAdvancedManagementRepository(
         impl: DefaultAdvancedManagementRepository,
     ): AdvancedManagementRepository
+
+    @Binds
+    @Singleton
+    abstract fun bindPermissionReadinessChecker(
+        impl: AndroidPermissionReadinessChecker,
+    ): PermissionReadinessChecker
+
+    @Binds
+    @Singleton
+    abstract fun bindCommandTranslator(
+        impl: LocalNaturalLanguageCommandTranslator,
+    ): CommandTranslator
+
+    @Binds
+    @Singleton
+    abstract fun bindAndroidActionExecutor(
+        impl: DefaultAndroidActionExecutor,
+    ): AndroidActionExecutor
 }

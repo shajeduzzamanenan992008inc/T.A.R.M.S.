@@ -344,11 +344,64 @@ class OwnerUninstallSecurityTest {
         assertFalse(requestedPermissions.contains("android.permission.BIND_DEVICE_ADMIN"))
         assertFalse(requestedPermissions.contains("android.permission.BIND_ACCESSIBILITY_SERVICE"))
 
-        val servicePerms = pkgInfo.services?.mapNotNull { it.permission }.orEmpty()
-        val receiverPerms = pkgInfo.receivers?.mapNotNull { it.permission }.orEmpty()
-        assertFalse(servicePerms.contains("android.permission.BIND_DEVICE_ADMIN"))
-        assertFalse(servicePerms.contains("android.permission.BIND_ACCESSIBILITY_SERVICE"))
-        assertFalse(receiverPerms.contains("android.permission.BIND_DEVICE_ADMIN"))
+        val accessibilityServices = pkgInfo.services
+            ?.filter { it.permission == "android.permission.BIND_ACCESSIBILITY_SERVICE" }
+            ?.map { it.name }
+            .orEmpty()
+        assertEquals(
+            listOf("com.tarms.app.control.TarmsAccessibilityService"),
+            accessibilityServices,
+        )
+        val deviceAdminServices = pkgInfo.services
+            ?.filter { it.permission == "android.permission.BIND_DEVICE_ADMIN" }
+            .orEmpty()
+        assertTrue(deviceAdminServices.isEmpty())
+
+        val deviceAdminReceivers = pkgInfo.receivers
+            ?.filter { it.permission == "android.permission.BIND_DEVICE_ADMIN" }
+            ?.map { it.name }
+            .orEmpty()
+        assertEquals(
+            listOf("com.tarms.app.control.TarmsDeviceAdminReceiver"),
+            deviceAdminReceivers,
+        )
+
+        val a11yXml = context.resources.getXml(com.tarms.app.R.xml.tarms_accessibility_service)
+        var event = a11yXml.eventType
+        var sawRetrieveAttr = false
+        while (event != org.xmlpull.v1.XmlPullParser.END_DOCUMENT) {
+            if (event == org.xmlpull.v1.XmlPullParser.START_TAG) {
+                val retrieve = a11yXml.getAttributeValue("http://schemas.android.com/apk/res/android", "canRetrieveWindowContent")
+                val gestures = a11yXml.getAttributeValue("http://schemas.android.com/apk/res/android", "canPerformGestures")
+                if (retrieve != null) {
+                    sawRetrieveAttr = true
+                    assertEquals("false", retrieve)
+                }
+                if (gestures != null) {
+                    assertEquals("false", gestures)
+                }
+            }
+            event = a11yXml.next()
+        }
+        assertTrue("Accessibility XML must explicitly set canRetrieveWindowContent=false", sawRetrieveAttr)
+
+        val adminXml = context.resources.getXml(com.tarms.app.R.xml.tarms_device_admin)
+        val policies = mutableListOf<String>()
+        var adminEvent = adminXml.eventType
+        var insideUsesPolicies = false
+        while (adminEvent != org.xmlpull.v1.XmlPullParser.END_DOCUMENT) {
+            if (adminEvent == org.xmlpull.v1.XmlPullParser.START_TAG) {
+                if (adminXml.name == "uses-policies") {
+                    insideUsesPolicies = true
+                } else if (insideUsesPolicies) {
+                    policies += adminXml.name
+                }
+            } else if (adminEvent == org.xmlpull.v1.XmlPullParser.END_TAG && adminXml.name == "uses-policies") {
+                insideUsesPolicies = false
+            }
+            adminEvent = adminXml.next()
+        }
+        assertEquals(listOf("force-lock"), policies)
     }
 
     @Test

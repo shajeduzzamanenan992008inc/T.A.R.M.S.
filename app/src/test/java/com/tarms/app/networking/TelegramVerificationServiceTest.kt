@@ -2,7 +2,6 @@ package com.tarms.app.networking
 
 import com.tarms.app.core.common.AppResult
 import com.tarms.app.domain.model.TelegramConnectionMode
-import com.tarms.app.networking.api.TarmsBackendApi
 import com.tarms.app.networking.api.TelegramBotApi
 import com.tarms.app.networking.interceptor.HttpsEnforcementInterceptor
 import com.tarms.app.security.validation.SecurityValidator
@@ -48,7 +47,6 @@ class TelegramVerificationServiceTest {
             .build()
 
         service = DefaultTelegramVerificationService(
-            backendApi = retrofit.create(TarmsBackendApi::class.java),
             telegramBotApi = retrofit.create(TelegramBotApi::class.java),
             validator = validator,
             json = json,
@@ -81,7 +79,7 @@ class TelegramVerificationServiceTest {
             MockResponse().setResponseCode(200).setBody("""{"ok":true,"result":true}"""),
         )
 
-        val result = service.verifyAndTestConnection(token, chatId, backendBaseUrl = "")
+        val result = service.verifyDirectHttpsConnection(token, chatId)
         assertTrue(result is AppResult.Success)
         val verified = (result as AppResult.Success).data
         assertEquals(7123456789L, verified.botId)
@@ -106,12 +104,11 @@ class TelegramVerificationServiceTest {
             MockResponse().setResponseCode(401).setBody("""{"ok":false,"description":"Unauthorized"}"""),
         )
 
-        val result = service.verifyAndTestConnection(token, "987654321", backendBaseUrl = "")
+        val result = service.verifyDirectHttpsConnection(token, "987654321")
         assertTrue(result is AppResult.Failure)
         val failure = result as AppResult.Failure
         assertEquals("TOKEN_REVOKED_OR_INVALID", failure.code)
         assertFalse(failure.message.contains(token))
-        // A rejected token is a permanent failure: no retry is attempted
         assertEquals(1, server.requestCount)
     }
 
@@ -121,11 +118,9 @@ class TelegramVerificationServiceTest {
         val chatId = "987654321"
         service.maxTransientRetries = 1
 
-        // First attempt: Telegram is temporarily unavailable
         server.enqueue(
             MockResponse().setResponseCode(503).setBody("""{"ok":false,"description":"Service Unavailable"}"""),
         )
-        // Retry: full successful verification sequence
         server.enqueue(
             MockResponse().setResponseCode(200).setBody(
                 """{"ok":true,"result":{"id":7123456789,"is_bot":true,"first_name":"TARMS Guard","username":"tarms_guard_bot"}}""",
@@ -140,7 +135,7 @@ class TelegramVerificationServiceTest {
             MockResponse().setResponseCode(200).setBody("""{"ok":true,"result":true}"""),
         )
 
-        val result = service.verifyAndTestConnection(token, chatId, backendBaseUrl = "")
+        val result = service.verifyDirectHttpsConnection(token, chatId)
         assertTrue(result is AppResult.Success)
         assertEquals("tarms_guard_bot", (result as AppResult.Success).data.botUsername)
         assertEquals(4, server.requestCount)
@@ -151,21 +146,19 @@ class TelegramVerificationServiceTest {
         val token = "7123456789:AAFakeBotTokenExample_9876543210abcd"
         service.maxTransientRetries = 1
 
-        // Both the initial attempt and the single retry fail with 5xx
         server.enqueue(
             MockResponse().setResponseCode(500).setBody("""{"ok":false,"description":"Internal Server Error"}"""),
         )
         server.enqueue(
             MockResponse().setResponseCode(502).setBody("""{"ok":false,"description":"Bad Gateway"}"""),
         )
-        // A third successful response is intentionally left unused to prove retries are bounded
         server.enqueue(
             MockResponse().setResponseCode(200).setBody(
                 """{"ok":true,"result":{"id":7123456789,"is_bot":true,"first_name":"TARMS Guard","username":"tarms_guard_bot"}}""",
             ),
         )
 
-        val result = service.verifyAndTestConnection(token, "987654321", backendBaseUrl = "")
+        val result = service.verifyDirectHttpsConnection(token, "987654321")
         assertTrue(result is AppResult.Failure)
         assertEquals("TELEGRAM_SERVER_ERROR", (result as AppResult.Failure).code)
         assertFalse(result.message.contains(token))
@@ -178,7 +171,7 @@ class TelegramVerificationServiceTest {
         service.maxTransientRetries = 0
         server.enqueue(MockResponse().setSocketPolicy(okhttp3.mockwebserver.SocketPolicy.NO_RESPONSE))
 
-        val result = service.verifyAndTestConnection(token, "987654321", backendBaseUrl = "")
+        val result = service.verifyDirectHttpsConnection(token, "987654321")
         assertTrue(result is AppResult.Failure)
         val failure = result as AppResult.Failure
         assertEquals("NETWORK_VERIFICATION_FAILED", failure.code)
@@ -200,7 +193,7 @@ class TelegramVerificationServiceTest {
             ),
         )
 
-        val result = service.verifyAndTestConnection(token, "99999999", backendBaseUrl = "")
+        val result = service.verifyDirectHttpsConnection(token, "99999999")
         assertTrue(result is AppResult.Failure)
         val failure = result as AppResult.Failure
         assertEquals("CHAT_INACCESSIBLE", failure.code)
@@ -228,54 +221,24 @@ class TelegramVerificationServiceTest {
             ),
         )
 
-        val result = service.verifyAndTestConnection(token, "987654321", backendBaseUrl = "")
+        val result = service.verifyDirectHttpsConnection(token, "987654321")
         assertTrue(result is AppResult.Failure)
         assertEquals("COMMUNICATION_TEST_FAILED", (result as AppResult.Failure).code)
     }
 
     @Test
-    fun `verifyBackendConnection validates https endpoint and handles healthy vs expired backend token`() = runTest {
-        // Blank or cleartext endpoint rejected without silent fallback
-        val blankResult = service.verifyBackendConnection("", "proxy-token-1", "987654321")
-        assertTrue(blankResult is AppResult.Failure)
-        assertEquals("BACKEND_PROXY_NOT_CONFIGURED", (blankResult as AppResult.Failure).code)
-
-        val httpResult = service.verifyBackendConnection("http://api.tarms.example", "proxy-token-1", "987654321")
-        assertTrue(httpResult is AppResult.Failure)
-        assertEquals("HTTPS_REQUIRED", (httpResult as AppResult.Failure).code)
-
-        // Healthy HTTPS backend verification via custom MockWebServer URL injected as https-validated?
-        // Verify Retrofit URL + error parsing on backend API directly:
-        val backendRetrofit = Retrofit.Builder()
-            .baseUrl(server.url("/"))
-            .client(OkHttpClient())
-            .addConverterFactory(json.asConverterFactory("application/json".toMediaType()))
-            .build()
-        val backendApi = backendRetrofit.create(TarmsBackendApi::class.java)
-
+    fun `non-bot Telegram account rejected cleanly`() = runTest {
+        val token = "7123456789:AAFakeBotTokenExample_9876543210abcd"
         server.enqueue(
             MockResponse().setResponseCode(200).setBody(
-                """{"verified":true,"botId":7123456789,"botUsername":"proxy_tarms_bot","botDisplayName":"TARMS Proxy","chatTitle":"SecOps","chatType":"group","connectionToken":"rotated-tok-2"}""",
+                """{"ok":true,"result":{"id":123456,"is_bot":false,"first_name":"Human","username":"human_user"}}""",
             ),
         )
-        val okResp = backendApi.verifyTelegramConnection(
-            url = server.url("/v1/telegram/verify").toString(),
-            request = com.tarms.app.networking.dto.BackendTelegramVerifyRequestDto("tok-1", "987654321", "1.0"),
-        )
-        assertTrue(okResp.isSuccessful)
-        assertTrue(okResp.body()?.verified == true)
-        assertEquals("rotated-tok-2", okResp.body()?.connectionToken)
 
-        server.enqueue(
-            MockResponse().setResponseCode(401).setBody(
-                """{"verified":false,"message":"Backend session token expired"}""",
-            ),
-        )
-        val expiredResp = backendApi.verifyTelegramConnection(
-            url = server.url("/v1/telegram/verify").toString(),
-            request = com.tarms.app.networking.dto.BackendTelegramVerifyRequestDto("tok-1", "987654321", "1.0"),
-        )
-        assertEquals(401, expiredResp.code())
+        val result = service.verifyDirectHttpsConnection(token, "987654321")
+        assertTrue(result is AppResult.Failure)
+        assertEquals("NOT_A_BOT_ACCOUNT", (result as AppResult.Failure).code)
+        assertEquals(1, server.requestCount)
     }
 
     @Test

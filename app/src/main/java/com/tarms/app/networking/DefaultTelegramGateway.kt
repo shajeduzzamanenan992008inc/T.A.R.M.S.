@@ -8,7 +8,6 @@ import com.tarms.app.domain.model.AuditSeverity
 import com.tarms.app.domain.model.DeviceSnapshot
 import com.tarms.app.domain.model.ManagedScope
 import com.tarms.app.domain.model.PairingState
-import com.tarms.app.domain.model.TelegramConnectionMode
 import com.tarms.app.domain.repository.AuditLogRepository
 import com.tarms.app.networking.api.TarmsBackendApi
 import com.tarms.app.networking.dto.TelegramGatewayEventRequestDto
@@ -114,12 +113,6 @@ class DefaultTelegramGateway @Inject constructor(
                 message = "Telegram Bot connection is not active.",
             )
         }
-        if (telegramMeta.mode != TelegramConnectionMode.BACKEND_PROXY) {
-            return AppResult.Failure(
-                code = "BACKEND_PROXY_REQUIRED",
-                message = "Remote management gateway commands require Authenticated Backend Proxy mode.",
-            )
-        }
         if (!command.serverAuthorized) {
             auditLogRepository.append(
                 category = AuditCategory.CONNECTION,
@@ -192,12 +185,6 @@ class DefaultTelegramGateway @Inject constructor(
         val telegramMeta = prefs.telegramMetadataFlow.first()
         if (!telegramMeta.isConnected) {
             return AppResult.Failure("TELEGRAM_NOT_CONNECTED", "No Telegram bot connected.")
-        }
-        if (telegramMeta.mode != TelegramConnectionMode.BACKEND_PROXY) {
-            return AppResult.Failure(
-                code = "BACKEND_PROXY_REQUIRED",
-                message = "Direct-mode Telegram connections do not transmit backend management events.",
-            )
         }
 
         val consent = prefs.consentFlow.first()

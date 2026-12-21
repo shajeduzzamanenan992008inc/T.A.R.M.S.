@@ -21,6 +21,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.lifecycleScope
 import androidx.lifecycle.repeatOnLifecycle
 import com.tarms.app.R
+import com.tarms.app.command.TelegramCommandPoller
 import com.tarms.app.domain.model.ThemePreference
 import com.tarms.app.domain.repository.SettingsRepository
 import com.tarms.app.domain.usecase.RevokeSessionUseCase
@@ -45,6 +46,9 @@ class MainActivity : FragmentActivity() {
 
     @Inject
     lateinit var revokeSessionUseCase: RevokeSessionUseCase
+
+    @Inject
+    lateinit var telegramCommandPoller: TelegramCommandPoller
 
     private val shutdownViewModel: ShutdownViewModel by viewModels()
 
@@ -104,7 +108,7 @@ class MainActivity : FragmentActivity() {
                                     "Session invalidated (${invalidated.source}); re-authentication required.",
                                 )
                                 authSessionEventBus.markAuthenticated("reauthentication")
-                                startDestination = TarmsRoute.Pairing
+                                startDestination = TarmsRoute.TelegramSetup
                                 navigationGeneration += 1
                             }
                         },
@@ -116,9 +120,11 @@ class MainActivity : FragmentActivity() {
                             startDestination = startDestination,
                             shutdownState = shutdownState,
                             onRequestShutdown = { reducedMotion ->
+                                telegramCommandPoller.stop()
                                 shutdownViewModel.requestShutdown(reducedMotion = reducedMotion)
                             },
                             onExitApp = {
+                                telegramCommandPoller.stop()
                                 shutdownViewModel.markExitDispatched()
                                 if (!isFinishing && !isDestroyed) {
                                     finish()

@@ -205,7 +205,8 @@ class TelegramConnectionRobolectricTest {
 
         composeRule.waitForIdle()
         composeRule.onNodeWithText("@tarms_guard_bot").performScrollTo().assertIsDisplayed()
-        composeRule.onNodeWithText("Encrypted Direct HTTPS").assertIsDisplayed()
+        composeRule.onNodeWithText("Direct HTTPS (Telegram Bot API)").assertIsDisplayed()
+        composeRule.onNodeWithText("Never (until disconnected)").assertIsDisplayed()
 
         // Re-verify button triggers health verification
         composeRule.onNodeWithTag("settings_verify_telegram_button").performScrollTo().performClick()

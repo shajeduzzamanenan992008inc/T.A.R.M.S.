@@ -67,22 +67,9 @@ class TelegramConnectionRepositoryTest {
 
     private class FakeVerificationService : TelegramVerificationService {
         var nextResult: AppResult<VerifiedTelegramDetails> = AppResult.Failure("UNSET", "Unset")
-        var nextBackendVerifyResult: AppResult<VerifiedTelegramDetails> = AppResult.Failure("UNSET", "Unset")
         var inFlightGate: CompletableDeferred<Unit>? = null
-        var disconnectNotifiedCount = 0
-        var backendVerifyCalls = 0
         var directVerifyCalls = 0
         var totalVerifyCalls = 0
-
-        override suspend fun verifyAndTestConnection(
-            botToken: String,
-            chatId: String,
-            backendBaseUrl: String,
-        ): AppResult<VerifiedTelegramDetails> {
-            totalVerifyCalls++
-            inFlightGate?.await()
-            return nextResult
-        }
 
         override suspend fun verifyDirectHttpsConnection(
             botToken: String,
@@ -92,25 +79,6 @@ class TelegramConnectionRepositoryTest {
             totalVerifyCalls++
             inFlightGate?.await()
             return nextResult
-        }
-
-        override suspend fun verifyBackendConnection(
-            backendBaseUrl: String,
-            connectionToken: String,
-            chatId: String,
-        ): AppResult<VerifiedTelegramDetails> {
-            backendVerifyCalls++
-            totalVerifyCalls++
-            inFlightGate?.await()
-            return nextBackendVerifyResult
-        }
-
-        override suspend fun notifyBackendDisconnect(
-            backendBaseUrl: String,
-            connectionToken: String,
-            reason: String,
-        ) {
-            disconnectNotifiedCount++
         }
     }
 
@@ -393,7 +361,7 @@ class TelegramConnectionRepositoryTest {
     }
 
     @Test
-    fun `backend proxy re-verification queries live backend and fails on revoked token`() = runTest {
+    fun `connect ignores configured backend proxy URL and re-verification queries Telegram directly`() = runTest {
         val (_, prefs) = createPrefs()
         prefs.setBackendEndpointUrl("https://api.tarms.example")
         val vault = FakeVault()
@@ -402,17 +370,12 @@ class TelegramConnectionRepositoryTest {
             nextResult = AppResult.Success(
                 VerifiedTelegramDetails(
                     botId = 3L,
-                    botUsername = "proxy_bot",
-                    botDisplayName = "TARMS Proxy",
-                    chatTitle = "SecOps",
-                    chatType = "group",
-                    mode = TelegramConnectionMode.BACKEND_PROXY,
-                    backendProxyToken = "proxy-jwt-1",
+                    botUsername = "direct_bot",
+                    botDisplayName = "TARMS Direct",
+                    chatTitle = "Owner",
+                    chatType = "private",
+                    mode = TelegramConnectionMode.DIRECT_HTTPS,
                 ),
-            )
-            nextBackendVerifyResult = AppResult.Failure(
-                code = "TOKEN_REVOKED_OR_UNAUTHORIZED",
-                message = "Backend session token expired or revoked.",
             )
         }
         val repo = DefaultTelegramConnectionRepository(
@@ -427,11 +390,16 @@ class TelegramConnectionRepositoryTest {
 
         val connected = repo.connect("7123456789:AAFakeBotTokenExample_9876543210abcd", "-1009988776655")
         assertTrue(connected is AppResult.Success)
-        assertEquals(TelegramConnectionMode.BACKEND_PROXY, (connected as AppResult.Success).data.mode)
+        assertEquals(TelegramConnectionMode.DIRECT_HTTPS, (connected as AppResult.Success).data.mode)
+        assertEquals(1, verifier.directVerifyCalls)
 
-        // Re-verify must hit live backend verification instead of returning cached metadata
+        // Re-verify must hit direct Telegram verification and report revoked token cleanly
+        verifier.nextResult = AppResult.Failure(
+            code = "TOKEN_REVOKED_OR_INVALID",
+            message = "Telegram rejected the Bot Token (HTTP 401).",
+        )
         val reverify = repo.verifyActiveConnection()
-        assertEquals(1, verifier.backendVerifyCalls)
+        assertEquals(2, verifier.directVerifyCalls)
         assertTrue(reverify is AppResult.Failure)
         val status = repo.connectionState.first()
         assertTrue(status is TelegramConnectionStatus.Failed)
@@ -439,10 +407,10 @@ class TelegramConnectionRepositoryTest {
     }
 
     @Test
-    fun `inconsistent metadata mode vs vault credential fails closed on initializeFromStorage`() = runTest {
+    fun `missing bot token in stored vault credentials fails closed on initializeFromStorage`() = runTest {
         val (_, prefs) = createPrefs()
         val vault = FakeVault().apply {
-            save(TelegramCredentials(botToken = "", chatId = "987654321", backendProxyToken = "proxy-1"))
+            save(TelegramCredentials(botToken = "", chatId = "987654321"))
         }
         prefs.saveTelegramMetadata(
             com.tarms.app.domain.model.TelegramConnectionMetadata(
@@ -450,7 +418,7 @@ class TelegramConnectionRepositoryTest {
                 botId = 1L,
                 botUsername = "mismatch_bot",
                 chatIdMasked = "987••••21",
-                mode = TelegramConnectionMode.DIRECT_HTTPS, // Mismatch: DIRECT_HTTPS requires botToken!
+                mode = TelegramConnectionMode.DIRECT_HTTPS,
                 verifiedAtEpochMs = 1L,
             ),
         )

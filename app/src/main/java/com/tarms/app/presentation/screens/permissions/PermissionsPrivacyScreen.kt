@@ -22,23 +22,30 @@ import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.AccessibilityNew
 import androidx.compose.material.icons.outlined.Block
+import androidx.compose.material.icons.outlined.BrightnessMedium
 import androidx.compose.material.icons.outlined.Lock
 import androidx.compose.material.icons.outlined.NotificationsActive
 import androidx.compose.material.icons.outlined.PrivacyTip
+import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.tarms.app.domain.model.PermissionState
 import com.tarms.app.presentation.animation.tarmsStaggeredEntrance
@@ -62,6 +69,8 @@ fun PermissionsPrivacyScreen(
     viewModel: PermissionsViewModel = hiltViewModel(),
 ) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
+    val context = LocalContext.current
+    val lifecycleOwner = LocalLifecycleOwner.current
 
     val notificationLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestPermission(),
@@ -69,8 +78,15 @@ fun PermissionsPrivacyScreen(
         viewModel.onNotificationPermissionResult(granted)
     }
 
-    LaunchedEffect(Unit) {
-        viewModel.refreshPermissionState()
+    // Automatically refresh permission readiness whenever the user returns from Android Settings.
+    DisposableEffect(lifecycleOwner) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) {
+                viewModel.refreshPermissionState()
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
     }
 
     PermissionsPrivacyContent(
@@ -82,6 +98,18 @@ fun PermissionsPrivacyScreen(
         onGrantOwnerConsent = viewModel::grantOwnerConsent,
         onRequestNotifications = {
             notificationLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+        },
+        onRequestWriteSettings = {
+            runCatching { context.startActivity(viewModel.writeSettingsIntent()) }
+        },
+        onRequestAccessibility = {
+            runCatching { context.startActivity(viewModel.accessibilitySettingsIntent()) }
+        },
+        onRequestDeviceAdmin = {
+            runCatching { context.startActivity(viewModel.deviceAdminIntent()) }
+        },
+        onOpenAppSettings = {
+            runCatching { context.startActivity(viewModel.appSettingsIntent()) }
         },
     )
 }
@@ -96,6 +124,10 @@ fun PermissionsPrivacyContent(
     onRevokeAllConsent: () -> Unit,
     onGrantOwnerConsent: () -> Unit,
     onRequestNotifications: () -> Unit,
+    onRequestWriteSettings: () -> Unit = {},
+    onRequestAccessibility: () -> Unit = {},
+    onRequestDeviceAdmin: () -> Unit = {},
+    onOpenAppSettings: () -> Unit = {},
 ) {
     Scaffold(
         topBar = {
@@ -117,7 +149,7 @@ fun PermissionsPrivacyContent(
         ) {
             HeroBannerCard(
                 title = "Device Owner Consent",
-                subtitle = "You retain full control over diagnostics sharing, session visibility notifications, and immediate revocation.",
+                subtitle = "Connecting Telegram does not automatically grant Android permissions. Grant each permission below via official Android dialogs; status updates automatically when you return.",
                 badgeLabel = if (state.consent.isAccepted) "CONSENT ACTIVE" else "CONSENT REVOKED",
                 badgeTone = if (state.consent.isAccepted) StatusTone.SUCCESS else StatusTone.WARNING,
                 modifier = Modifier.tarmsStaggeredEntrance(0),
@@ -142,7 +174,7 @@ fun PermissionsPrivacyContent(
                             style = MaterialTheme.typography.titleSmall,
                         )
                         Text(
-                            text = "Allow read-only hardware, battery, and storage metrics during paired sessions.",
+                            text = "Allow read-only hardware, battery, and storage metrics when explicitly requested.",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
@@ -198,15 +230,16 @@ fun PermissionsPrivacyContent(
 
             TARMSCard(modifier = Modifier.tarmsStaggeredEntrance(2)) {
                 TARMSSectionHeader(
-                    title = "Manifest & Runtime Permissions",
+                    title = "Manifest, Runtime & Special Permissions",
                     icon = Icons.Outlined.Lock,
                 )
                 state.permissionItems.forEach { item ->
-                    val (label, tone) = when (item.state) {
-                        PermissionState.GRANTED -> "GRANTED" to StatusTone.SUCCESS
-                        PermissionState.DENIED -> "DENIED" to StatusTone.WARNING
-                        PermissionState.NOT_REQUIRED_ON_OS -> "OS N/A" to StatusTone.INFO
-                        PermissionState.PERMANENTLY_EXCLUDED -> "EXCLUDED" to StatusTone.ERROR
+                    val (label, tone) = when {
+                        item.id == "media_projection" -> "SYSTEM PROMPT" to StatusTone.INFO
+                        item.state == PermissionState.GRANTED -> "GRANTED" to StatusTone.SUCCESS
+                        item.state == PermissionState.DENIED -> "DENIED" to StatusTone.WARNING
+                        item.state == PermissionState.NOT_REQUIRED_ON_OS -> "OS N/A" to StatusTone.INFO
+                        else -> "EXCLUDED" to StatusTone.ERROR
                     }
                     Surface(
                         modifier = Modifier
@@ -243,22 +276,60 @@ fun PermissionsPrivacyContent(
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
-                            if (
+                            when {
                                 item.id == "notifications" &&
-                                Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
-                                item.state != PermissionState.GRANTED
-                            ) {
-                                TARMSButton(
-                                    label = "Grant Notification Permission",
-                                    onClick = onRequestNotifications,
-                                    icon = Icons.Outlined.NotificationsActive,
-                                    modifier = Modifier.fillMaxWidth(),
-                                    testTag = "permissions_request_notifications_button",
-                                )
+                                    Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+                                    item.state != PermissionState.GRANTED -> {
+                                    TARMSButton(
+                                        label = "Grant Notification Permission",
+                                        onClick = onRequestNotifications,
+                                        icon = Icons.Outlined.NotificationsActive,
+                                        modifier = Modifier.fillMaxWidth(),
+                                        testTag = "permissions_request_notifications_button",
+                                    )
+                                }
+                                item.id == "write_settings" && item.state != PermissionState.GRANTED -> {
+                                    TARMSButton(
+                                        label = "Allow Brightness Control",
+                                        onClick = onRequestWriteSettings,
+                                        style = TarmsButtonStyle.SECONDARY,
+                                        icon = Icons.Outlined.BrightnessMedium,
+                                        modifier = Modifier.fillMaxWidth(),
+                                        testTag = "permissions_request_write_settings_button",
+                                    )
+                                }
+                                item.id == "accessibility" && item.state != PermissionState.GRANTED -> {
+                                    TARMSButton(
+                                        label = "Open Accessibility Settings",
+                                        onClick = onRequestAccessibility,
+                                        style = TarmsButtonStyle.SECONDARY,
+                                        icon = Icons.Outlined.AccessibilityNew,
+                                        modifier = Modifier.fillMaxWidth(),
+                                        testTag = "permissions_request_accessibility_button",
+                                    )
+                                }
+                                item.id == "device_admin" && item.state != PermissionState.GRANTED -> {
+                                    TARMSButton(
+                                        label = "Enable Device Lock Admin",
+                                        onClick = onRequestDeviceAdmin,
+                                        style = TarmsButtonStyle.SECONDARY,
+                                        icon = Icons.Outlined.Lock,
+                                        modifier = Modifier.fillMaxWidth(),
+                                        testTag = "permissions_request_device_admin_button",
+                                    )
+                                }
                             }
                         }
                     }
                 }
+                TARMSButton(
+                    label = "Open Android App Settings",
+                    onClick = onOpenAppSettings,
+                    style = TarmsButtonStyle.SECONDARY,
+                    icon = Icons.Outlined.Settings,
+                    modifier = Modifier.fillMaxWidth(),
+                    testTag = "permissions_open_app_settings_button",
+                )
             }
 
             TARMSCard(

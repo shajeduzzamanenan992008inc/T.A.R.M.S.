@@ -1,8 +1,11 @@
 package com.tarms.app.networking.api
 
 import com.tarms.app.networking.dto.SendChatActionRequestDto
+import com.tarms.app.networking.dto.SendMessageRequestDto
 import com.tarms.app.networking.dto.TelegramApiResponse
 import com.tarms.app.networking.dto.TelegramChatDto
+import com.tarms.app.networking.dto.TelegramMessageDto
+import com.tarms.app.networking.dto.TelegramUpdateDto
 import com.tarms.app.networking.dto.TelegramUserDto
 import retrofit2.Response
 import retrofit2.http.Body
@@ -29,4 +32,18 @@ interface TelegramBotApi {
         @Url url: String,
         @Body request: SendChatActionRequestDto,
     ): Response<TelegramApiResponse<Boolean>>
+
+    @GET
+    suspend fun getUpdates(
+        @Url url: String,
+        @Query("offset") offset: Long? = null,
+        @Query("timeout") timeoutSeconds: Int = 0,
+        @Query("limit") limit: Int = 20,
+    ): Response<TelegramApiResponse<List<TelegramUpdateDto>>>
+
+    @POST
+    suspend fun sendMessage(
+        @Url url: String,
+        @Body request: SendMessageRequestDto,
+    ): Response<TelegramApiResponse<TelegramMessageDto>>
 }

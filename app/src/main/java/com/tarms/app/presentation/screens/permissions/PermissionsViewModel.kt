@@ -1,12 +1,12 @@
 package com.tarms.app.presentation.screens.permissions
 
 import android.Manifest
-import android.content.Context
-import android.content.pm.PackageManager
+import android.content.Intent
 import android.os.Build
-import androidx.core.content.ContextCompat
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.tarms.app.core.permissions.PermissionReadinessChecker
+import com.tarms.app.core.permissions.PermissionReadinessSnapshot
 import com.tarms.app.domain.model.AuditCategory
 import com.tarms.app.domain.model.AuditSeverity
 import com.tarms.app.domain.model.ConsentRecord
@@ -18,7 +18,6 @@ import com.tarms.app.domain.repository.SettingsRepository
 import com.tarms.app.domain.usecase.UpdateConsentUseCase
 import com.tarms.app.security.consent.ConsentPolicy
 import dagger.hilt.android.lifecycle.HiltViewModel
-import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
@@ -38,7 +37,7 @@ data class PermissionsUiState(
 
 @HiltViewModel
 class PermissionsViewModel @Inject constructor(
-    @param:ApplicationContext private val context: Context,
+    private val permissionChecker: PermissionReadinessChecker,
     private val consentRepository: ConsentRepository,
     private val settingsRepository: SettingsRepository,
     private val updateConsentUseCase: UpdateConsentUseCase,
@@ -46,7 +45,8 @@ class PermissionsViewModel @Inject constructor(
     private val consentPolicy: ConsentPolicy,
 ) : ViewModel() {
 
-    private val localRefresh = MutableStateFlow(LocalState(notificationState = readNotificationPermissionState()))
+    private val initialSnapshot = permissionChecker.snapshot()
+    private val localRefresh = MutableStateFlow(LocalState(readiness = initialSnapshot))
 
     val uiState: StateFlow<PermissionsUiState> = combine(
         consentRepository.consentRecord,
@@ -54,8 +54,8 @@ class PermissionsViewModel @Inject constructor(
     ) { consent, local ->
         PermissionsUiState(
             consent = consent,
-            notificationPermissionState = local.notificationState,
-            permissionItems = buildPolicyItems(local.notificationState),
+            notificationPermissionState = local.readiness.notificationsState,
+            permissionItems = buildPolicyItems(local.readiness),
             excludedCapabilities = consentPolicy.excludedCapabilities,
             feedbackMessage = local.feedbackMessage,
         )
@@ -63,17 +63,17 @@ class PermissionsViewModel @Inject constructor(
         scope = viewModelScope,
         started = SharingStarted.WhileSubscribed(5_000),
         initialValue = PermissionsUiState(
-            notificationPermissionState = readNotificationPermissionState(),
-            permissionItems = buildPolicyItems(readNotificationPermissionState()),
+            notificationPermissionState = initialSnapshot.notificationsState,
+            permissionItems = buildPolicyItems(initialSnapshot),
             excludedCapabilities = consentPolicy.excludedCapabilities,
         ),
     )
 
     fun onNotificationPermissionResult(granted: Boolean) {
-        val updatedState = readNotificationPermissionState()
+        val updated = permissionChecker.snapshot()
         localRefresh.update {
             it.copy(
-                notificationState = updatedState,
+                readiness = updated,
                 feedbackMessage = if (granted) {
                     "Session alert notifications enabled."
                 } else {
@@ -92,8 +92,16 @@ class PermissionsViewModel @Inject constructor(
     }
 
     fun refreshPermissionState() {
-        localRefresh.update { it.copy(notificationState = readNotificationPermissionState()) }
+        localRefresh.update { it.copy(readiness = permissionChecker.snapshot()) }
     }
+
+    fun writeSettingsIntent(): Intent = permissionChecker.buildWriteSettingsIntent()
+
+    fun accessibilitySettingsIntent(): Intent = permissionChecker.buildAccessibilitySettingsIntent()
+
+    fun deviceAdminIntent(): Intent = permissionChecker.buildDeviceAdminIntent()
+
+    fun appSettingsIntent(): Intent = permissionChecker.buildAppSettingsIntent()
 
     fun setDiagnosticsSharing(enabled: Boolean) {
         viewModelScope.launch {
@@ -130,43 +138,55 @@ class PermissionsViewModel @Inject constructor(
         }
     }
 
-    private fun readNotificationPermissionState(): PermissionState {
-        return if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) {
-            PermissionState.NOT_REQUIRED_ON_OS
-        } else {
-            val granted = ContextCompat.checkSelfPermission(
-                context,
-                Manifest.permission.POST_NOTIFICATIONS,
-            ) == PackageManager.PERMISSION_GRANTED
-            if (granted) PermissionState.GRANTED else PermissionState.DENIED
-        }
-    }
-
-    private fun buildPolicyItems(notificationState: PermissionState): List<PermissionPolicyItem> {
+    private fun buildPolicyItems(readiness: PermissionReadinessSnapshot): List<PermissionPolicyItem> {
         return listOf(
             PermissionPolicyItem(
                 id = "internet",
                 title = "HTTPS Network Communication",
                 manifestName = Manifest.permission.INTERNET,
-                rationale = "Required strictly for TLS-encrypted health checks and pairing verification with your configured backend.",
-                state = PermissionState.GRANTED,
+                rationale = "Required for direct TLS-encrypted HTTPS communication with the Telegram Bot API (api.telegram.org).",
+                state = if (readiness.internetGranted) PermissionState.GRANTED else PermissionState.DENIED,
                 isUserToggleable = false,
             ),
             PermissionPolicyItem(
                 id = "network_state",
                 title = "Network Transport Inspection",
                 manifestName = Manifest.permission.ACCESS_NETWORK_STATE,
-                rationale = "Reads Wi-Fi vs Cellular transport status for Connection Status diagnostics without scanning nearby networks.",
-                state = PermissionState.GRANTED,
+                rationale = "Reads Wi-Fi vs Cellular transport status for connectivity and reconnect handling without scanning nearby networks.",
+                state = if (readiness.networkStateGranted) PermissionState.GRANTED else PermissionState.DENIED,
                 isUserToggleable = false,
             ),
             PermissionPolicyItem(
                 id = "notifications",
                 title = "Visible Session Notifications",
                 manifestName = "android.permission.POST_NOTIFICATIONS",
-                rationale = "Displays visible foreground notices whenever a remote support session is active on Android 13+.",
-                state = notificationState,
+                rationale = "Displays visible foreground notices whenever a remote support session or screen share is active on Android 13+.",
+                state = readiness.notificationsState,
                 isUserToggleable = Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU,
+            ),
+            PermissionPolicyItem(
+                id = "write_settings",
+                title = "Screen Brightness Control",
+                manifestName = "android.permission.WRITE_SETTINGS",
+                rationale = "Optional special access needed solely to apply explicit Brightness % commands. Opens official Android settings if disabled.",
+                state = if (readiness.writeSettingsGranted) PermissionState.GRANTED else PermissionState.DENIED,
+                isUserToggleable = true,
+            ),
+            PermissionPolicyItem(
+                id = "accessibility",
+                title = "Remote Navigation (Back / Home / Lock)",
+                manifestName = "BIND_ACCESSIBILITY_SERVICE (content reading disabled)",
+                rationale = "Executes explicit Back, Home, and Lock Screen global actions only. Window content reading and keystroke monitoring are permanently disabled.",
+                state = if (readiness.accessibilityEnabled) PermissionState.GRANTED else PermissionState.DENIED,
+                isUserToggleable = true,
+            ),
+            PermissionPolicyItem(
+                id = "device_admin",
+                title = "Device Lock (Force-Lock Only)",
+                manifestName = "BIND_DEVICE_ADMIN (force-lock policy)",
+                rationale = "Optional fallback allowing remote screen lock without granting wipe or password reset capabilities.",
+                state = if (readiness.deviceAdminEnabled) PermissionState.GRANTED else PermissionState.DENIED,
+                isUserToggleable = true,
             ),
             PermissionPolicyItem(
                 id = "foreground_service",
@@ -178,17 +198,17 @@ class PermissionsViewModel @Inject constructor(
             ),
             PermissionPolicyItem(
                 id = "media_projection",
-                title = "User-Prompted Guided Screen Share",
+                title = "Guided Screen Share (Per-Session Consent)",
                 manifestName = "android.permission.FOREGROUND_SERVICE_MEDIA_PROJECTION",
-                rationale = "Used solely when you tap Start Guided Screen Share and accept the Android system MediaProjection dialog. Never starts automatically or writes video to disk.",
-                state = PermissionState.GRANTED,
+                rationale = "Always prompts via Android's official dialog before every screen share session. Never starts automatically or saves video.",
+                state = PermissionState.NOT_REQUIRED_ON_OS,
                 isUserToggleable = false,
             ),
         )
     }
 
     private data class LocalState(
-        val notificationState: PermissionState,
+        val readiness: PermissionReadinessSnapshot,
         val feedbackMessage: String? = null,
     )
 }

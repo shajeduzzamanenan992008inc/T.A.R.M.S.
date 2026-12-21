@@ -1,5 +1,8 @@
 package com.tarms.app.presentation.screens.dashboard
 
+import android.Manifest
+import android.content.pm.PackageManager
+import android.os.Build
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -21,7 +24,6 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Apps
-import androidx.compose.material.icons.outlined.CloudSync
 import androidx.compose.material.icons.outlined.DeleteForever
 import androidx.compose.material.icons.outlined.Devices
 import androidx.compose.material.icons.outlined.DevicesOther
@@ -30,7 +32,6 @@ import androidx.compose.material.icons.outlined.Lock
 import androidx.compose.material.icons.outlined.MonitorHeart
 import androidx.compose.material.icons.outlined.NetworkCheck
 import androidx.compose.material.icons.outlined.PowerSettingsNew
-import androidx.compose.material.icons.outlined.QrCode2
 import androidx.compose.material.icons.outlined.Refresh
 import androidx.compose.material.icons.outlined.Security
 import androidx.compose.material.icons.outlined.Shield
@@ -43,19 +44,31 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
+import androidx.core.content.ContextCompat
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.tarms.app.R
+import com.tarms.app.core.permissions.AndroidPermissionReadinessChecker
+import com.tarms.app.core.permissions.PermissionReadinessSnapshot
 import com.tarms.app.domain.model.ConnectionState
 import com.tarms.app.domain.model.PairingState
+import com.tarms.app.domain.model.PermissionState
 import com.tarms.app.domain.model.TelegramConnectionStatus
 import com.tarms.app.presentation.animation.TarmsPulseDivider
 import com.tarms.app.presentation.animation.TarmsRadarSweep
@@ -139,11 +152,28 @@ fun DashboardContent(
     onOpenAppInventory: () -> Unit = {},
     onRequestShutdown: () -> Unit = {},
 ) {
+    val context = LocalContext.current
+    val lifecycleOwner = LocalLifecycleOwner.current
+    val readinessChecker = remember(context) { AndroidPermissionReadinessChecker(context) }
+
+    var readiness by remember(readinessChecker) { mutableStateOf(readinessChecker.snapshot()) }
+    DisposableEffect(lifecycleOwner, readinessChecker) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) {
+                readiness = readinessChecker.snapshot()
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
+
+    val isTelegramConnected = state.telegramStatus is TelegramConnectionStatus.Connected
     val (heroBadge, heroTone) = when {
         state.sessionState.isActive -> "SESSION LIVE" to StatusTone.SUCCESS
-        state.pairingState is PairingState.Paired -> "PAIRED" to StatusTone.INFO
+        isTelegramConnected -> "BOT CONNECTED" to StatusTone.SUCCESS
+        state.telegramStatus is TelegramConnectionStatus.Failed -> "BOT FAILED" to StatusTone.ERROR
         !state.consent.isAccepted -> "CONSENT NEEDED" to StatusTone.WARNING
-        else -> "STANDBY" to StatusTone.NEUTRAL
+        else -> "READY" to StatusTone.NEUTRAL
     }
 
     val extended = LocalTarmsColors.current
@@ -195,11 +225,15 @@ fun DashboardContent(
             verticalArrangement = Arrangement.spacedBy(TarmsSpacing.sectionGap),
         ) {
             HeroBannerCard(
-                title = if (state.sessionState.isActive) "Support Session Active" else "Zero-Trust Ready",
-                subtitle = if (state.sessionState.isActive) {
-                    state.sessionState.statusMessage
-                } else {
-                    "Device owner controls are active. Pair with an authenticated HTTPS backend to authorize remote support."
+                title = when {
+                    state.sessionState.isActive -> "Support Session Active"
+                    isTelegramConnected -> "Telegram Bot Connected"
+                    else -> "Connect Telegram Bot"
+                },
+                subtitle = when {
+                    state.sessionState.isActive -> state.sessionState.statusMessage
+                    isTelegramConnected -> "Direct HTTPS connection is active and saved until you disconnect. Connecting Telegram does not auto-grant Android permissions."
+                    else -> "Connect directly to the Telegram Bot API using only your Bot Token and Chat ID, then grant Android permissions below."
                 },
                 badgeLabel = heroBadge,
                 badgeTone = heroTone,
@@ -212,7 +246,7 @@ fun DashboardContent(
                 ) {
                     TarmsRadarSweep(
                         modifier = Modifier.size(56.dp),
-                        active = state.sessionState.isActive || state.pairingState is PairingState.Paired || state.telegramStatus is TelegramConnectionStatus.Connected,
+                        active = state.sessionState.isActive || isTelegramConnected,
                         accentColor = radarColor,
                     )
                     Column(
@@ -220,15 +254,16 @@ fun DashboardContent(
                         verticalArrangement = Arrangement.spacedBy(2.dp),
                     ) {
                         Text(
-                            text = if (state.consent.isAccepted) "Owner Consent Enforced" else "Consent Required Before Pairing",
+                            text = if (state.consent.isAccepted) "Owner Consent Active" else "Owner Consent Required",
                             style = MaterialTheme.typography.titleSmall,
                             color = MaterialTheme.colorScheme.onSurface,
                         )
                         Text(
-                            text = when (state.pairingState) {
-                                is PairingState.Paired -> "Trusted session channel synchronized"
-                                is PairingState.CodeGenerated -> "Single-use pairing code active"
-                                else -> "Fail-closed guard awaiting authorization"
+                            text = when (val tg = state.telegramStatus) {
+                                is TelegramConnectionStatus.Connected -> "Verified @${tg.botUsername} · Direct HTTPS"
+                                TelegramConnectionStatus.Connecting -> "Verifying Telegram credentials…"
+                                is TelegramConnectionStatus.Failed -> "Connection needs attention"
+                                is TelegramConnectionStatus.Disconnected -> "No proxy, pairing code, or expiry required"
                             },
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -239,11 +274,11 @@ fun DashboardContent(
                 TARMSActionRow(
                     first = { mod ->
                         TARMSButton(
-                            label = "Device Pairing",
-                            onClick = onOpenPairing,
+                            label = if (isTelegramConnected) "Manage Bot" else "Connect Bot",
+                            onClick = onOpenTelegramSetup,
                             style = TarmsButtonStyle.PRIMARY,
                             modifier = mod,
-                            testTag = "dashboard_pair_button",
+                            testTag = "dashboard_telegram_primary_button",
                         )
                     },
                     second = { mod ->
@@ -259,11 +294,11 @@ fun DashboardContent(
                             )
                         } else {
                             TARMSButton(
-                                label = "Session Gate",
-                                onClick = onOpenSession,
+                                label = "Permissions",
+                                onClick = onOpenPermissions,
                                 style = TarmsButtonStyle.SECONDARY,
                                 modifier = mod,
-                                testTag = "dashboard_session_button",
+                                testTag = "dashboard_permissions_button",
                             )
                         }
                     },
@@ -302,10 +337,10 @@ fun DashboardContent(
                 modifier = Modifier.tarmsStaggeredEntrance(1),
             )
 
-            BackendPairingDashboardCard(
-                state = state,
-                onOpenConnection = onOpenConnection,
-                onOpenPairing = onOpenPairing,
+            PermissionReadinessDashboardCard(
+                consentAccepted = state.consent.isAccepted,
+                readiness = readiness,
+                onOpenPermissions = onOpenPermissions,
                 modifier = Modifier.tarmsStaggeredEntrance(2),
             )
 
@@ -341,7 +376,7 @@ fun DashboardContent(
                     }
                 }
                 state.deviceSnapshot != null -> {
-                    val snap = state.deviceSnapshot!!
+                    val snap = state.deviceSnapshot
                     val netLabel = state.connection.networkTransport.label.uppercase(Locale.US)
                     val netTone = if (state.connection.networkTransport.name == "NONE") {
                         StatusTone.WARNING
@@ -399,25 +434,30 @@ fun DashboardContent(
                 horizontalArrangement = Arrangement.spacedBy(12.dp),
             ) {
                 DashboardTile(
-                    icon = Icons.Outlined.QrCode2,
-                    title = "Pairing",
-                    subtitle = when (state.pairingState) {
-                        is PairingState.Paired -> "Paired"
-                        is PairingState.CodeGenerated -> "Code active"
-                        else -> "Unpaired"
+                    icon = Icons.Outlined.Security,
+                    title = "Telegram Bot",
+                    subtitle = when (state.telegramStatus) {
+                        is TelegramConnectionStatus.Connected -> "Connected"
+                        TelegramConnectionStatus.Connecting -> "Verifying"
+                        is TelegramConnectionStatus.Failed -> "Needs attention"
+                        is TelegramConnectionStatus.Disconnected -> "Not connected"
                     },
-                    highlighted = state.pairingState is PairingState.Paired,
-                    testTag = "tile_pairing",
-                    onClick = onOpenPairing,
+                    highlighted = isTelegramConnected,
+                    testTag = "tile_telegram_setup",
+                    onClick = onOpenTelegramSetup,
                     modifier = Modifier.weight(1f),
                 )
                 DashboardTile(
-                    icon = Icons.Outlined.SupportAgent,
-                    title = "Support",
-                    subtitle = if (state.sessionState.isActive) "Active" else "Standby",
-                    highlighted = state.sessionState.isActive,
-                    testTag = "tile_session",
-                    onClick = onOpenSession,
+                    icon = Icons.Outlined.Lock,
+                    title = "Permissions",
+                    subtitle = if (readiness.allOptionalControlsReady && state.consent.isAccepted) {
+                        "All ready"
+                    } else {
+                        "${readiness.readyCount}/${readiness.totalControlChecks} ready"
+                    },
+                    highlighted = readiness.allOptionalControlsReady && state.consent.isAccepted,
+                    testTag = "tile_permissions",
+                    onClick = onOpenPermissions,
                     modifier = Modifier.weight(1f),
                 )
             }
@@ -429,26 +469,21 @@ fun DashboardContent(
                 horizontalArrangement = Arrangement.spacedBy(12.dp),
             ) {
                 DashboardTile(
-                    icon = Icons.Outlined.Lock,
-                    title = "Permissions",
-                    subtitle = if (state.consent.isAccepted) "Consent active" else "Review required",
-                    highlighted = false,
-                    testTag = "tile_permissions",
-                    onClick = onOpenPermissions,
+                    icon = Icons.Outlined.SupportAgent,
+                    title = "Support",
+                    subtitle = if (state.sessionState.isActive) "Active" else "Standby",
+                    highlighted = state.sessionState.isActive,
+                    testTag = "tile_session",
+                    onClick = onOpenSession,
                     modifier = Modifier.weight(1f),
                 )
                 DashboardTile(
-                    icon = Icons.Outlined.CloudSync,
-                    title = "Connection",
-                    subtitle = when (state.connection.connectionState) {
-                        is ConnectionState.Connected -> "Connected"
-                        ConnectionState.NotConfigured -> "Not configured"
-                        ConnectionState.NetworkUnavailable -> "Offline"
-                        else -> "Disconnected"
-                    },
-                    highlighted = state.connection.connectionState is ConnectionState.Connected,
-                    testTag = "tile_connection",
-                    onClick = onOpenConnection,
+                    icon = Icons.Outlined.Apps,
+                    title = "App Inventory",
+                    subtitle = "Consented Launcher Scan",
+                    highlighted = false,
+                    testTag = "tile_app_inventory",
+                    onClick = onOpenAppInventory,
                     modifier = Modifier.weight(1f),
                 )
             }
@@ -529,24 +564,6 @@ fun DashboardContent(
                     onClick = onOpenNetworkDiagnostics,
                     modifier = Modifier.weight(1f),
                 )
-            }
-
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .tarmsStaggeredEntrance(7),
-                horizontalArrangement = Arrangement.spacedBy(12.dp),
-            ) {
-                DashboardTile(
-                    icon = Icons.Outlined.Apps,
-                    title = "App Inventory",
-                    subtitle = "Consented Launcher Scan",
-                    highlighted = false,
-                    testTag = "tile_app_inventory",
-                    onClick = onOpenAppInventory,
-                    modifier = Modifier.weight(1f),
-                )
-                Spacer(modifier = Modifier.weight(1f))
             }
 
             if (state.recentLogs.isEmpty()) {
@@ -677,6 +694,14 @@ private fun TelegramConnectionDashboardCard(
                 KeyValueRow(key = "Bot Handle", value = "@${status.botUsername}", monospaceValue = true)
                 KeyValueRow(key = "Verified Chat", value = "${status.chatTitle} (${status.chatIdMasked})")
                 KeyValueRow(key = "Transport", value = status.mode.label)
+                KeyValueRow(key = "Persistence", value = "No expiry (manual disconnect)")
+                TARMSButton(
+                    label = "Manage Telegram Bot",
+                    onClick = onOpenTelegramSetup,
+                    style = TarmsButtonStyle.SECONDARY,
+                    modifier = Modifier.fillMaxWidth(),
+                    testTag = "dashboard_manage_telegram_button",
+                )
             }
             TelegramConnectionStatus.Connecting -> {
                 Text(
@@ -719,40 +744,28 @@ private fun TelegramConnectionDashboardCard(
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun BackendPairingDashboardCard(
-    state: DashboardUiState,
-    onOpenConnection: () -> Unit,
-    onOpenPairing: () -> Unit,
+private fun PermissionReadinessDashboardCard(
+    consentAccepted: Boolean,
+    readiness: PermissionReadinessSnapshot,
+    onOpenPermissions: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    val (backendLabel, backendTone) = when (val conn = state.connection.connectionState) {
-        is ConnectionState.Connected -> "TLS ONLINE" to StatusTone.SUCCESS
-        ConnectionState.Connecting -> "PROBING" to StatusTone.INFO
-        is ConnectionState.AuthError -> "AUTH ERROR" to StatusTone.ERROR
-        ConnectionState.NetworkUnavailable -> "OFFLINE" to StatusTone.WARNING
-        ConnectionState.Disconnected -> "UNREACHABLE" to StatusTone.WARNING
-        ConnectionState.NotConfigured -> "PROXY UNSET" to StatusTone.NEUTRAL
+    val allReady = consentAccepted && readiness.allOptionalControlsReady
+    val (statusLabel, statusTone) = if (allReady) {
+        "PERMISSIONS READY" to StatusTone.SUCCESS
+    } else {
+        "${readiness.readyCount}/${readiness.totalControlChecks} READY" to StatusTone.WARNING
     }
 
-    val pairingSummary = when (val pairing = state.pairingState) {
-        is PairingState.Paired -> "Paired (${pairing.operatorLabel})"
-        is PairingState.CodeGenerated -> "Code active (${pairing.attemptsUsed}/${pairing.maxAttempts} attempts)"
-        is PairingState.PendingVerification -> "Awaiting server approval"
-        is PairingState.Expired -> "Code expired"
-        is PairingState.Revoked -> "Revoked"
-        is PairingState.AuthFailed -> "Auth failed (${pairing.code})"
-        PairingState.Unpaired -> "Not paired"
-    }
-
-    val sessionSummary = when {
-        state.sessionState.isActive && state.sessionState.isAuthorizedByServer -> "Live · Server Verified"
-        state.sessionState.isActive -> "Active · Heartbeat Pending"
-        else -> "Standby (Fail-Closed)"
+    val notificationSummary = when (readiness.notificationsState) {
+        PermissionState.NOT_REQUIRED_ON_OS -> "Not required (< Android 13)"
+        PermissionState.GRANTED -> "Granted"
+        else -> "Denied — tap to grant"
     }
 
     TARMSCard(
-        highlighted = state.connection.connectionState is ConnectionState.Connected || state.sessionState.isActive,
-        modifier = modifier.testTag("dashboard_backend_status_card"),
+        highlighted = allReady,
+        modifier = modifier.testTag("dashboard_permissions_status_card"),
     ) {
         FlowRow(
             modifier = Modifier.fillMaxWidth(),
@@ -766,48 +779,56 @@ private fun BackendPairingDashboardCard(
                 modifier = Modifier.padding(end = 8.dp),
             ) {
                 Icon(
-                    painter = painterResource(id = R.drawable.ic_tarms_radar_node),
+                    imageVector = Icons.Outlined.Lock,
                     contentDescription = null,
                     tint = MaterialTheme.colorScheme.primary,
                     modifier = Modifier.size(18.dp),
                 )
                 Text(
-                    text = "Backend & Trust Telemetry",
+                    text = "Android Permissions Readiness",
                     style = MaterialTheme.typography.titleMedium,
                 )
             }
             TARMSStatusIndicator(
-                label = backendLabel,
-                tone = backendTone,
-                pulse = state.connection.connectionState is ConnectionState.Connected,
+                label = statusLabel,
+                tone = statusTone,
             )
         }
-        KeyValueRow(
-            key = "HTTPS Proxy",
-            value = state.connection.backendBaseUrl.ifBlank { "Direct Telegram HTTPS" },
-            monospaceValue = true,
+        Text(
+            text = "Connecting Telegram does not grant Android permissions automatically. Each permission uses official Android dialogs and can be revoked anytime.",
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
-        KeyValueRow(key = "Device Pairing", value = pairingSummary)
-        KeyValueRow(key = "Support Session", value = sessionSummary)
-        TARMSActionRow(
-            first = { mod ->
-                TARMSButton(
-                    label = if (state.connection.backendBaseUrl.isBlank()) "Configure Backend" else "Connection",
-                    onClick = onOpenConnection,
-                    style = TarmsButtonStyle.SECONDARY,
-                    modifier = mod,
-                    testTag = "dashboard_backend_action_button",
-                )
-            },
-            second = { mod ->
-                TARMSButton(
-                    label = "Pairing Gate",
-                    onClick = onOpenPairing,
-                    style = TarmsButtonStyle.SECONDARY,
-                    modifier = mod,
-                    testTag = "dashboard_pairing_action_button",
-                )
-            },
+        KeyValueRow(
+            key = "Owner Consent",
+            value = if (consentAccepted) "Accepted" else "Required",
+        )
+        KeyValueRow(
+            key = "Notifications",
+            value = notificationSummary,
+        )
+        KeyValueRow(
+            key = "Brightness (WRITE_SETTINGS)",
+            value = if (readiness.writeSettingsGranted) "Granted" else "Not granted",
+        )
+        KeyValueRow(
+            key = "Navigation (Accessibility)",
+            value = if (readiness.accessibilityEnabled) "Enabled" else "Disabled",
+        )
+        KeyValueRow(
+            key = "Device Lock (Admin)",
+            value = if (readiness.deviceAdminEnabled) "Enabled" else "Disabled",
+        )
+        KeyValueRow(
+            key = "Screen Share",
+            value = "System prompt per session",
+        )
+        TARMSButton(
+            label = "Manage Permissions",
+            onClick = onOpenPermissions,
+            style = if (allReady) TarmsButtonStyle.SECONDARY else TarmsButtonStyle.PRIMARY,
+            modifier = Modifier.fillMaxWidth(),
+            testTag = "dashboard_manage_permissions_button",
         )
     }
 }

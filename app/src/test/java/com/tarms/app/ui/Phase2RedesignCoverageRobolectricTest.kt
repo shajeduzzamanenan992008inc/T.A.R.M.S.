@@ -97,8 +97,8 @@ class Phase2RedesignCoverageRobolectricTest {
 
     @Test
     fun `DashboardContent renders authentic disconnected backend telemetry and device snapshot`() {
-        var openedConnection = false
-        var openedPairing = false
+        var openedPermissions = false
+        var openedTelegram = false
         var requestedShutdown = false
 
         val uiState = DashboardUiState(
@@ -122,13 +122,13 @@ class Phase2RedesignCoverageRobolectricTest {
                     state = uiState,
                     onRefreshDiagnostics = {},
                     onEmergencyRevoke = {},
-                    onOpenPairing = { openedPairing = true },
+                    onOpenPairing = {},
                     onOpenSession = {},
                     onOpenDeviceInfo = {},
-                    onOpenPermissions = {},
-                    onOpenConnection = { openedConnection = true },
+                    onOpenPermissions = { openedPermissions = true },
+                    onOpenConnection = {},
                     onOpenAuditLogs = {},
-                    onOpenTelegramSetup = {},
+                    onOpenTelegramSetup = { openedTelegram = true },
                     onRequestShutdown = { requestedShutdown = true },
                 )
             }
@@ -136,13 +136,12 @@ class Phase2RedesignCoverageRobolectricTest {
 
         composeRule.onNodeWithTag("dashboard_telegram_status_card").performScrollTo().assertIsDisplayed()
         composeRule.onNodeWithText("BOT DISCONNECTED").assertIsDisplayed()
-        composeRule.onNodeWithTag("dashboard_backend_status_card").performScrollTo().assertIsDisplayed()
-        composeRule.onNodeWithText("PROXY UNSET").assertIsDisplayed()
+        composeRule.onNodeWithTag("dashboard_permissions_status_card").performScrollTo().assertIsDisplayed()
         composeRule.onNodeWithText("Google Pixel 9 Pro").performScrollTo().assertIsDisplayed()
-        composeRule.onNodeWithTag("dashboard_backend_action_button").performScrollTo().performClick()
-        assertTrue(openedConnection)
-        composeRule.onNodeWithTag("dashboard_pairing_action_button").performScrollTo().performClick()
-        assertTrue(openedPairing)
+        composeRule.onNodeWithTag("dashboard_manage_permissions_button").performScrollTo().performClick()
+        assertTrue(openedPermissions)
+        composeRule.onNodeWithTag("dashboard_telegram_primary_button").performScrollTo().performClick()
+        assertTrue(openedTelegram)
         composeRule.onNodeWithTag("dashboard_shutdown_button").performClick()
         assertTrue(requestedShutdown)
     }
