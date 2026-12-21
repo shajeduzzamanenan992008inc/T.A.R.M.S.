@@ -36,4 +36,20 @@
     <string name="accessibility_service_description">Used exclusively to execute explicit owner-authorized global actions (Back, Home, Recents, Notifications, Quick Settings, Lock Screen) and coordinate gestures (tap, swipe, long press, scroll) triggered from your connected Telegram bot. Screen content retrieval, event reading, and keystroke monitoring are permanently disabled.</string>
     <string name="device_admin_label">T.A.R.M.S. Device Lock</string>
     <string name="device_admin_description">Allows your connected Telegram bot to lock this device screen when explicitly requested. Cannot wipe data, reset passwords, or monitor device content.</string>
+    <string name="cd_voice_start">Start voice command listening</string>
+    <string name="cd_voice_stop">Stop listening and process speech</string>
+    <string name="cd_voice_cancel">Cancel voice session</string>
+    <string name="cd_voice_retry">Retry voice command</string>
+    <string name="cd_voice_stop_speaking">Stop spoken response</string>
+    <string name="cd_voice_grant_mic">Grant microphone permission</string>
+    <string name="voice_section_title">Voice Command Intelligence</string>
+    <string name="voice_section_subtitle">PUSH-TO-TALK · বাংলা · BANGLISH · ENGLISH</string>
+    <string name="voice_permission_notice">Microphone access is requested only when you tap Speak. TARMS never runs hidden or background microphone recording.</string>
+    <string name="voice_fallback_hint">Speech recognition unavailable or failed? Type your command in the Natural-Language Command Console below.</string>
+    <string name="temporal_section_title">Temporal Intelligence</string>
+    <string name="temporal_section_subtitle">ALARMS · TIMERS · CALENDAR · REMINDERS</string>
+    <string name="temporal_workmanager_notice">Reminders and timers are persisted locally and scheduled via WorkManager (inexact; timing may vary under Android Doze or battery optimization). Alarms and calendar events always open official OS apps for confirmation.</string>
+    <string name="temporal_notification_denied_notice">Notification permission is denied. Reminders and timers will be saved, but alert notifications cannot appear until enabled.</string>
+    <string name="temporal_empty_hint">No active timers or upcoming reminders. Try &quot;Set a timer for 5 minutes&quot;, &quot;আগামীকাল সকাল ৮টায় অ্যালার্ম দাও&quot;, or &quot;Remind me tomorrow at 9 AM to review notes&quot;.</string>
+    <string name="cd_temporal_grant_notifications">Enable notification permission for timers and reminders</string>
 </resources>

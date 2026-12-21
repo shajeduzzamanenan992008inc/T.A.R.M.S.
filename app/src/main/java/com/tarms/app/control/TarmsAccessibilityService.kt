@@ -2,10 +2,12 @@ package com.tarms.app.control
 
 import android.accessibilityservice.AccessibilityService
 import android.accessibilityservice.GestureDescription
+import android.graphics.Bitmap
 import android.graphics.Path
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
+import android.view.Display
 import android.view.accessibility.AccessibilityEvent
 import com.tarms.app.command.ScrollDirection
 import kotlinx.coroutines.CompletableDeferred
@@ -32,6 +34,7 @@ class TarmsAccessibilityService : AccessibilityService() {
     override fun onServiceConnected() {
         super.onServiceConnected()
         activeInstance = this
+        com.tarms.app.service.TarmsAccessibilityBridge.setControlServiceConnected(true)
     }
 
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {
@@ -45,6 +48,7 @@ class TarmsAccessibilityService : AccessibilityService() {
     override fun onDestroy() {
         if (activeInstance === this) {
             activeInstance = null
+            com.tarms.app.service.TarmsAccessibilityBridge.setControlServiceConnected(false)
         }
         super.onDestroy()
     }
@@ -65,6 +69,54 @@ class TarmsAccessibilityService : AccessibilityService() {
         } else {
             false
         }
+
+    fun takeScreenshotBitmap(onResult: (Result<Bitmap>) -> Unit) {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) {
+            onResult(Result.failure(UnsupportedOperationException("Accessibility screenshot requires Android 11+ (API 30+).")))
+            return
+        }
+        try {
+            takeScreenshot(
+                Display.DEFAULT_DISPLAY,
+                mainExecutor,
+                object : TakeScreenshotCallback {
+                    override fun onSuccess(screenshot: ScreenshotResult) {
+                        val buffer = screenshot.hardwareBuffer
+                        try {
+                            val wrapped = Bitmap.wrapHardwareBuffer(buffer, screenshot.colorSpace)
+                            if (wrapped == null) {
+                                onResult(Result.failure(IllegalStateException("Failed to wrap screenshot buffer.")))
+                                return
+                            }
+                            val software = wrapped.copy(Bitmap.Config.ARGB_8888, false)
+                            wrapped.recycle()
+                            if (software == null) {
+                                onResult(Result.failure(IllegalStateException("Failed to copy screenshot bitmap.")))
+                                return
+                            }
+                            onResult(Result.success(software))
+                        } catch (e: Exception) {
+                            onResult(Result.failure(e))
+                        } finally {
+                            buffer.close()
+                        }
+                    }
+
+                    override fun onFailure(errorCode: Int) {
+                        val reason = when (errorCode) {
+                            ERROR_TAKE_SCREENSHOT_INTERVAL_TIME_SHORT -> "Please wait a moment before taking another screenshot."
+                            ERROR_TAKE_SCREENSHOT_NO_ACCESSIBILITY_ACCESS -> "Re-enable T.A.R.M.S. Accessibility Service to allow screenshots."
+                            ERROR_TAKE_SCREENSHOT_SECURE_WINDOW -> "Blocked by a secure/protected window (FLAG_SECURE)."
+                            else -> "Android screenshot failed (code $errorCode)."
+                        }
+                        onResult(Result.failure(IllegalStateException(reason)))
+                    }
+                },
+            )
+        } catch (e: Exception) {
+            onResult(Result.failure(e))
+        }
+    }
 
     suspend fun performTap(x: Float, y: Float): GestureDispatchResult {
         if (!x.isFinite() || !y.isFinite() || x < 0f || y < 0f) {

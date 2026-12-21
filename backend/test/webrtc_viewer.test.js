@@ -189,6 +189,7 @@ test('authenticated WebRTC viewer page enforces CSP/no-store/zero-secrets and si
     assert.equal((await closeRes.json()).webrtcSession.state, 'CLOSED');
   } finally {
     app.server.closeAllConnections?.();
+    await new Promise((resolve) => app.server.close(resolve));
     await app.close();
   }
 });

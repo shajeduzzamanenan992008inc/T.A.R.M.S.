@@ -73,6 +73,7 @@ import com.tarms.app.presentation.components.TARMSStatusIndicator
 import com.tarms.app.presentation.components.TarmsButtonStyle
 import com.tarms.app.presentation.components.formatTimestamp
 import com.tarms.app.presentation.theme.TarmsSpacing
+import com.tarms.app.voice.VoiceLanguageOption
 
 private val SAMPLE_NL_PRESETS = listOf(
     "Volume 50% koro.",
@@ -96,18 +97,34 @@ fun CommandIntelligenceScreen(
 
     DisposableEffect(lifecycleOwner) {
         val observer = LifecycleEventObserver { _, event ->
-            if (event == Lifecycle.Event.ON_RESUME) {
-                viewModel.refreshCapabilities()
+            when (event) {
+                Lifecycle.Event.ON_RESUME -> viewModel.refreshCapabilities()
+                Lifecycle.Event.ON_PAUSE,
+                Lifecycle.Event.ON_STOP,
+                -> viewModel.onVoiceLifecyclePause()
+                else -> Unit
             }
         }
         lifecycleOwner.lifecycle.addObserver(observer)
         onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
     }
 
+    val micPermissionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestPermission(),
+    ) { granted ->
+        viewModel.onMicPermissionResult(granted)
+    }
+
     val bluetoothPermissionLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestPermission(),
     ) { granted ->
         viewModel.onBluetoothPermissionResult(granted)
+    }
+
+    val notificationPermissionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestPermission(),
+    ) { granted ->
+        viewModel.onNotificationPermissionResult(granted)
     }
 
     val openDocumentLauncher = rememberLauncherForActivityResult(
@@ -126,6 +143,31 @@ fun CommandIntelligenceScreen(
         contract = ActivityResultContracts.StartActivityForResult(),
     ) { result ->
         viewModel.onScreenShareConsentResult(result.resultCode, result.data)
+    }
+
+    val screenshotProjectionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.StartActivityForResult(),
+    ) { result ->
+        viewModel.onScreenshotConsentResult(result.resultCode, result.data)
+    }
+
+    val takePictureLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.TakePicture(),
+    ) { success ->
+        viewModel.onCameraCaptureResult(success)
+    }
+
+    val cameraPermissionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestPermission(),
+    ) { granted ->
+        viewModel.onCameraPermissionResult(granted)
+        if (granted) {
+            val outUri = viewModel.prepareCameraOutputUri()
+            if (outUri != null) {
+                runCatching { takePictureLauncher.launch(outUri) }
+                    .onFailure { viewModel.reportCaptureError(it.message ?: "Unable to launch camera.") }
+            }
+        }
     }
 
     CommandIntelligenceContent(
@@ -170,6 +212,73 @@ fun CommandIntelligenceScreen(
             }
         },
         onStopScreenShare = viewModel::stopScreenShare,
+        onRequestMicPermission = {
+            micPermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
+        },
+        onStartVoiceListening = viewModel::startVoiceSession,
+        onStopVoiceListening = viewModel::stopVoiceSession,
+        onCancelVoiceSession = viewModel::cancelVoiceSession,
+        onRetryVoiceSession = viewModel::retryVoiceSession,
+        onStopVoiceSpeaking = viewModel::stopVoiceSpeaking,
+        onSelectVoiceLanguage = viewModel::setVoiceLanguage,
+        onVoiceSpeechRateChange = viewModel::setVoiceSpeechRate,
+        onVoicePitchChange = viewModel::setVoicePitch,
+        onVoiceSpeakResponsesChange = viewModel::setVoiceSpeakResponses,
+        onVoiceContinuousModeChange = viewModel::setVoiceContinuousMode,
+        onVoicePreferOfflineChange = viewModel::setVoicePreferOffline,
+        onRequestNotificationPermission = {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+            } else {
+                viewModel.refreshCapabilities()
+            }
+        },
+        onCancelTimer = viewModel::cancelTimer,
+        onCancelReminder = viewModel::cancelReminder,
+        onCancelTemporalFollowUp = viewModel::clearTemporalFollowUp,
+        onTakeScreenshot = {
+            if (!viewModel.tryTakeAccessibilityScreenshot()) {
+                val manager = context.getSystemService(Context.MEDIA_PROJECTION_SERVICE) as? MediaProjectionManager
+                val intent: Intent? = manager?.createScreenCaptureIntent()
+                if (intent != null) {
+                    screenshotProjectionLauncher.launch(intent)
+                } else {
+                    viewModel.onScreenshotConsentResult(android.app.Activity.RESULT_CANCELED, null)
+                }
+            }
+        },
+        onTakePhoto = {
+            if (viewModel.hasCameraPermission()) {
+                val outUri = viewModel.prepareCameraOutputUri()
+                if (outUri != null) {
+                    runCatching { takePictureLauncher.launch(outUri) }
+                        .onFailure { viewModel.reportCaptureError(it.message ?: "Unable to launch camera.") }
+                }
+            } else {
+                cameraPermissionLauncher.launch(Manifest.permission.CAMERA)
+            }
+        },
+        onOpenCameraApp = {
+            val camIntent = viewModel.buildOpenCameraIntent()
+            if (camIntent != null) {
+                runCatching { context.startActivity(camIntent) }
+                    .onFailure { viewModel.reportCaptureError(it.message ?: "Unable to open camera app.") }
+            } else {
+                viewModel.reportCaptureError("No camera app found on this device.")
+            }
+        },
+        onShareCapture = {
+            viewModel.buildShareCaptureIntent()?.let { shareIntent ->
+                runCatching {
+                    context.startActivity(Intent.createChooser(shareIntent, "Share Capture"))
+                }
+            }
+        },
+        onViewCapture = {
+            viewModel.buildViewCaptureIntent()?.let { viewIntent ->
+                runCatching { context.startActivity(viewIntent) }
+            }
+        },
     )
 }
 
@@ -191,6 +300,27 @@ fun CommandIntelligenceContent(
     onRemoveSafFile: (String) -> Unit,
     onRequestScreenShare: () -> Unit,
     onStopScreenShare: () -> Unit,
+    onRequestMicPermission: () -> Unit = {},
+    onStartVoiceListening: () -> Unit = {},
+    onStopVoiceListening: () -> Unit = {},
+    onCancelVoiceSession: () -> Unit = {},
+    onRetryVoiceSession: () -> Unit = {},
+    onStopVoiceSpeaking: () -> Unit = {},
+    onSelectVoiceLanguage: (VoiceLanguageOption) -> Unit = {},
+    onVoiceSpeechRateChange: (Float) -> Unit = {},
+    onVoicePitchChange: (Float) -> Unit = {},
+    onVoiceSpeakResponsesChange: (Boolean) -> Unit = {},
+    onVoiceContinuousModeChange: (Boolean) -> Unit = {},
+    onVoicePreferOfflineChange: (Boolean) -> Unit = {},
+    onRequestNotificationPermission: () -> Unit = {},
+    onCancelTimer: (String) -> Unit = {},
+    onCancelReminder: (String) -> Unit = {},
+    onCancelTemporalFollowUp: () -> Unit = {},
+    onTakeScreenshot: () -> Unit = {},
+    onTakePhoto: () -> Unit = {},
+    onOpenCameraApp: () -> Unit = {},
+    onShareCapture: () -> Unit = {},
+    onViewCapture: () -> Unit = {},
 ) {
     Scaffold(
         topBar = {
@@ -343,6 +473,33 @@ fun CommandIntelligenceContent(
                 }
             }
 
+            VoiceControlSection(
+                voiceState = state.voiceState,
+                isCommandRunning = state.isRunning,
+                onRequestMicPermission = onRequestMicPermission,
+                onStartListening = onStartVoiceListening,
+                onStopListening = onStopVoiceListening,
+                onCancelSession = onCancelVoiceSession,
+                onRetrySession = onRetryVoiceSession,
+                onStopSpeaking = onStopVoiceSpeaking,
+                onSelectLanguage = onSelectVoiceLanguage,
+                onSpeechRateChange = onVoiceSpeechRateChange,
+                onPitchChange = onVoicePitchChange,
+                onSpeakResponsesChange = onVoiceSpeakResponsesChange,
+                onContinuousModeChange = onVoiceContinuousModeChange,
+                onPreferOfflineChange = onVoicePreferOfflineChange,
+            )
+
+            TemporalControlSection(
+                temporalState = state.temporalState,
+                isCommandRunning = state.isRunning,
+                onRequestNotificationPermission = onRequestNotificationPermission,
+                onCancelTimer = onCancelTimer,
+                onCancelReminder = onCancelReminder,
+                onResolveConfirmation = onResolveApproval,
+                onCancelFollowUp = onCancelTemporalFollowUp,
+            )
+
             TARMSCard(modifier = Modifier.testTag("ai_control_console_card")) {
                 TARMSSectionHeader(
                     title = "Natural-Language Command Console",
@@ -423,6 +580,24 @@ fun CommandIntelligenceContent(
                     }
                 }
             }
+
+            DeviceCaptureSection(
+                isScreenSharing = state.isScreenSharing,
+                isScreenSharePending = state.isScreenSharePending,
+                isLocalScreenCapture = state.isLocalScreenCapture,
+                screenShareStatus = state.screenShareStatus,
+                screenShareError = state.screenShareError,
+                screenShareFrames = state.screenShareFrames,
+                screenShareResolution = state.screenShareResolution,
+                captureState = state.captureState,
+                onRequestScreenShare = onRequestScreenShare,
+                onStopScreenShare = onStopScreenShare,
+                onTakeScreenshot = onTakeScreenshot,
+                onTakePhoto = onTakePhoto,
+                onOpenCameraApp = onOpenCameraApp,
+                onShareCapture = onShareCapture,
+                onViewCapture = onViewCapture,
+            )
 
             TARMSCard(modifier = Modifier.testTag("ai_control_capabilities_card")) {
                 TARMSSectionHeader(

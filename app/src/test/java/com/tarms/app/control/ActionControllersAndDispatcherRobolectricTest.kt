@@ -337,6 +337,8 @@ class ActionControllersAndDispatcherRobolectricTest {
                 timeProvider,
             ),
             diagnosticsController = slowDiagnostics,
+            temporalController = noOpTemporalController(),
+            temporalContext = com.tarms.app.temporal.TemporalConversationContext(),
             auditLogRepository = DefaultAuditLogRepository(prefs, timeProvider),
             securityValidator = SecurityValidator(),
             timeProvider = timeProvider,
@@ -463,6 +465,8 @@ class ActionControllersAndDispatcherRobolectricTest {
                     timeProvider,
                 ),
                 auditLogRepository = DefaultAuditLogRepository(prefs, timeProvider),
+                temporalController = noOpTemporalController(),
+                temporalContext = com.tarms.app.temporal.TemporalConversationContext(),
                 securityValidator = SecurityValidator(),
                 timeProvider = timeProvider,
             )
@@ -512,4 +516,19 @@ class ActionControllersAndDispatcherRobolectricTest {
             server.shutdown()
         }
     }
+
+    private fun noOpTemporalController(): com.tarms.app.temporal.TemporalActionController =
+        object : com.tarms.app.temporal.TemporalActionController {
+            override val activeTimersFlow = kotlinx.coroutines.flow.MutableStateFlow<List<com.tarms.app.temporal.TemporalTimerRecord>>(emptyList())
+            override val activeRemindersFlow = kotlinx.coroutines.flow.MutableStateFlow<List<com.tarms.app.temporal.TemporalReminderRecord>>(emptyList())
+            override val pendingFollowUpFlow = kotlinx.coroutines.flow.MutableStateFlow<com.tarms.app.temporal.PendingTemporalFollowUp?>(null)
+            override suspend fun execute(commandId: String, command: StructuredCommand) =
+                ActionExecutionResult(commandId, command.actionId, ActionExecutionStatus.SUCCESS, "Temporal OK", executedAtEpochMs = 1L)
+            override suspend fun cancelTimerById(id: String) =
+                ActionExecutionResult(id, "CANCEL_TIMER", ActionExecutionStatus.SUCCESS, "Cancelled", executedAtEpochMs = 1L)
+            override suspend fun cancelReminderById(id: String) =
+                ActionExecutionResult(id, "CANCEL_REMINDER", ActionExecutionStatus.SUCCESS, "Cancelled", executedAtEpochMs = 1L)
+            override suspend fun rescheduleAllActive(): Int = 0
+            override fun hasNotificationPermission(): Boolean = true
+        }
 }

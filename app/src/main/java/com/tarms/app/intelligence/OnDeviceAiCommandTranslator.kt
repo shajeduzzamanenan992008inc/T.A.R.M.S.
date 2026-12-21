@@ -195,6 +195,13 @@ class OnDeviceAiCommandTranslator(
             return translate(ACTION_ACCESSIBILITY_HOME, confidence = 0.93f)
         }
 
+        // 1b. Temporal Intelligence (Alarm, Timer, Calendar, Reminder)
+        // Checked before generic toggles/open rules so e.g. "Remind me to turn on Wi-Fi tomorrow at 9 AM" schedules a reminder.
+        val temporalOutcome = resolveTemporalIntent(norm, ::translate)
+        if (temporalOutcome != null) {
+            return temporalOutcome
+        }
+
         // 2. Screen Share
         if ("screenshare" in tokens || ("screen" in tokens && "share" in tokens)) {
             return when {
@@ -417,6 +424,68 @@ class OnDeviceAiCommandTranslator(
         return null
     }
 
+    private fun resolveTemporalIntent(
+        norm: NormalizedCommand,
+        translate: (String, Map<String, String>, Float) -> CommandTranslationOutcome?,
+    ): CommandTranslationOutcome? {
+        val lower = norm.cleanedText
+        val rawParam = norm.rawText.trim().take(MAX_TEMPORAL_RAW_LEN)
+        if (rawParam.isEmpty()) return null
+
+        val hasCreateTimeCue = TEMPORAL_CREATE_TIME_CUE_REGEX.containsMatchIn(lower)
+        val isCancelVerb = !hasCreateTimeCue && TEMPORAL_CANCEL_REGEX.containsMatchIn(lower)
+        val isListVerb = !hasCreateTimeCue && TEMPORAL_LIST_REGEX.containsMatchIn(lower)
+
+        // Timers: list / cancel / create
+        if (TEMPORAL_TIMER_REGEX.containsMatchIn(lower)) {
+            return when {
+                isCancelVerb -> {
+                    val target = extractTemporalCancelTarget(lower)
+                    val params = if (target.isNotBlank()) mapOf("target" to target) else emptyMap()
+                    translate(ACTION_CANCEL_TIMER, params, 0.94f)
+                }
+                isListVerb -> translate(ACTION_LIST_TIMERS, emptyMap(), 0.94f)
+                else -> translate(ACTION_SET_TIMER, mapOf("raw_text" to rawParam), 0.95f)
+            }
+        }
+
+        // Reminders: list / cancel / create
+        if (TEMPORAL_REMINDER_REGEX.containsMatchIn(lower)) {
+            return when {
+                isCancelVerb -> {
+                    val target = extractTemporalCancelTarget(lower)
+                    val params = if (target.isNotBlank()) mapOf("target" to target) else emptyMap()
+                    translate(ACTION_CANCEL_REMINDER, params, 0.94f)
+                }
+                isListVerb -> translate(ACTION_LIST_REMINDERS, emptyMap(), 0.94f)
+                else -> translate(ACTION_CREATE_REMINDER, mapOf("raw_text" to rawParam), 0.95f)
+            }
+        }
+
+        // Alarms
+        if (TEMPORAL_ALARM_REGEX.containsMatchIn(lower)) {
+            return translate(ACTION_SET_ALARM, mapOf("raw_text" to rawParam), 0.95f)
+        }
+
+        // Calendar events
+        if (TEMPORAL_CALENDAR_REGEX.containsMatchIn(lower)) {
+            return translate(ACTION_CREATE_CALENDAR_EVENT, mapOf("raw_text" to rawParam), 0.94f)
+        }
+
+        return null
+    }
+
+    private fun extractTemporalCancelTarget(lower: String): String {
+        val stripped = lower
+            .replace(TEMPORAL_CANCEL_REGEX, " ")
+            .replace(TEMPORAL_TIMER_REGEX, " ")
+            .replace(TEMPORAL_REMINDER_REGEX, " ")
+            .replace(Regex("\\b(the|my|a|an|for|called|named|id)\\b"), " ")
+            .replace(Regex("\\s+"), " ")
+            .trim()
+        return stripped.take(80)
+    }
+
     private fun extractAppQuery(norm: NormalizedCommand): String {
         if (norm.quotedStrings.isNotEmpty()) {
             return norm.quotedStrings.first()
@@ -509,6 +578,46 @@ class OnDeviceAiCommandTranslator(
         const val ACTION_GET_DEVICE_IDENTITY = "GET_DEVICE_IDENTITY"
         const val ACTION_GET_NETWORK_STATUS = "GET_NETWORK_STATUS"
         const val ACTION_GET_DIAGNOSTICS_SUMMARY = "GET_DIAGNOSTICS_SUMMARY"
+
+        const val ACTION_SET_ALARM = "SET_ALARM"
+        const val ACTION_SET_TIMER = "SET_TIMER"
+        const val ACTION_CANCEL_TIMER = "CANCEL_TIMER"
+        const val ACTION_LIST_TIMERS = "LIST_TIMERS"
+        const val ACTION_CREATE_CALENDAR_EVENT = "CREATE_CALENDAR_EVENT"
+        const val ACTION_CREATE_REMINDER = "CREATE_REMINDER"
+        const val ACTION_LIST_REMINDERS = "LIST_REMINDERS"
+        const val ACTION_CANCEL_REMINDER = "CANCEL_REMINDER"
+
+        private const val MAX_TEMPORAL_RAW_LEN = 240
+
+        private val TEMPORAL_ALARM_REGEX = Regex(
+            "(\\balarms?\\b|\\bwake\\s+me\\b|অ্যালার্ম|এলার্ম|অ্যালারম)",
+            RegexOption.IGNORE_CASE,
+        )
+        private val TEMPORAL_TIMER_REGEX = Regex(
+            "(\\btimers?\\b|\\bcountdown\\b|টাইমার|কাউন্টডাউন)",
+            RegexOption.IGNORE_CASE,
+        )
+        private val TEMPORAL_REMINDER_REGEX = Regex(
+            "(\\breminders?\\b|\\bremind\\s+me\\b|\\bremind\\b|\\bmone\\s+koriye\\b|\\bmone\\s+korie\\b|রিমাইন্ডার|মনে\\s*করিয়ে|মনে\\s*করিয়ে)",
+            RegexOption.IGNORE_CASE,
+        )
+        private val TEMPORAL_CALENDAR_REGEX = Regex(
+            "(\\bcalendar\\b|\\bevents?\\b|\\bmeetings?\\b|\\bappointments?\\b|\\bschedule\\b|ক্যালেন্ডার|ইভেন্ট|মিটিং|অ্যাপয়েন্টমেন্ট|অ্যাপয়েন্টমেন্ট)",
+            RegexOption.IGNORE_CASE,
+        )
+        private val TEMPORAL_CANCEL_REGEX = Regex(
+            "(\\bcancel\\b|\\bstop\\b|\\bdelete\\b|\\bremove\\b|\\bbatil\\b|\\bbondho\\b|বাতিল|বন্ধ|মুছে)",
+            RegexOption.IGNORE_CASE,
+        )
+        private val TEMPORAL_LIST_REGEX = Regex(
+            "(\\blist\\b|\\bshow\\b|\\bcheck\\b|\\bstatus\\b|\\bupcoming\\b|\\bactive\\b|\\bdekhao\\b|তালিকা|দেখাও|কয়টা|কয়টা)",
+            RegexOption.IGNORE_CASE,
+        )
+        private val TEMPORAL_CREATE_TIME_CUE_REGEX = Regex(
+            "(\\btomorrow\\b|\\btoday\\b|\\btonight\\b|\\bfor\\s+\\d+|\\bat\\s+\\d+|\\bin\\s+\\d+|\\bdaily\\b|\\bweekly\\b|\\bmonthly\\b|\\bweekdays?\\b|\\bevery\\b|\\d{1,2}:\\d{2}|\\d{1,2}\\s*(?:a\\.?m\\.?|p\\.?m\\.?|minutes?|mins?|hours?|hrs?|seconds?|secs?|মিনিট|ঘণ্টা|ঘন্টা|সেকেন্ড|টায়|টা|টায়)|আগামীকাল|আজ|পরশু|প্রতিদিন|সকাল|দুপুর|বিকেল|সন্ধ্যা|রাত)",
+            RegexOption.IGNORE_CASE,
+        )
 
         private val SHELL_INJECTION_PATTERNS = listOf(
             Regex("\\b(rm\\s+-rf|su\\b|sudo\\b|chmod\\b|chown\\b|adb\\s+|/bin/sh|/system/bin|eval\\s*\\(|exec\\s*\\()"),

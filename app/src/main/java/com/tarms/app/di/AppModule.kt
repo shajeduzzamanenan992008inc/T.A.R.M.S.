@@ -112,6 +112,11 @@ object NetworkAndConfigModule {
 
     @Provides
     @Singleton
+    fun provideTemporalInterpreter(): com.tarms.app.temporal.TemporalInterpreter =
+        com.tarms.app.temporal.TemporalInterpreter()
+
+    @Provides
+    @Singleton
     fun provideBanglishClassifier(): CharNgramBanglishClassifier = CharNgramBanglishClassifier.Default
 
     @Provides
@@ -374,4 +379,34 @@ abstract class BindingsModule {
     abstract fun bindWebRtcMediaBackend(
         impl: AndroidWebRtcMediaBackend,
     ): WebRtcMediaBackend
+
+    @Binds
+    @Singleton
+    abstract fun bindSpeechRecognitionEngine(
+        impl: com.tarms.app.voice.AndroidSpeechRecognitionEngine,
+    ): com.tarms.app.voice.SpeechRecognitionEngine
+
+    @Binds
+    @Singleton
+    abstract fun bindTextToSpeechEngine(
+        impl: com.tarms.app.voice.AndroidTextToSpeechEngine,
+    ): com.tarms.app.voice.TextToSpeechEngine
+
+    @Binds
+    @Singleton
+    abstract fun bindTemporalAlarmAndCalendarLauncher(
+        impl: com.tarms.app.temporal.AndroidTemporalAlarmAndCalendarLauncher,
+    ): com.tarms.app.temporal.TemporalAlarmAndCalendarLauncher
+
+    @Binds
+    @Singleton
+    abstract fun bindTemporalScheduler(
+        impl: com.tarms.app.temporal.WorkManagerTemporalScheduler,
+    ): com.tarms.app.temporal.TemporalScheduler
+
+    @Binds
+    @Singleton
+    abstract fun bindTemporalActionController(
+        impl: com.tarms.app.temporal.AndroidTemporalActionController,
+    ): com.tarms.app.temporal.TemporalActionController
 }

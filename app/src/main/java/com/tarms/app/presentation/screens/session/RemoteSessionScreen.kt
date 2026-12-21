@@ -577,6 +577,13 @@ fun RemoteSessionContent(
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
+                if (state.screenShareState.isSharing && (!state.screenShareState.captureResolution.isNullOrBlank() || state.screenShareState.capturedFrames > 0L)) {
+                    KeyValueRow(
+                        key = "Capture Telemetry",
+                        value = "${state.screenShareState.captureResolution ?: "Active"} · ${state.screenShareState.capturedFrames} frames",
+                        monospaceValue = true,
+                    )
+                }
                 state.screenShareState.lastError?.let { err ->
                     Text(text = err, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
                 }
@@ -585,9 +592,13 @@ fun RemoteSessionContent(
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
-                if (state.screenShareState.isSharing) {
+                if (state.screenShareState.isSharing || state.screenShareState.isPendingStart) {
                     TARMSButton(
-                        label = "Stop Screen Share Immediately",
+                        label = if (state.screenShareState.isPendingStart) {
+                            "Cancel Starting Screen Share"
+                        } else {
+                            "Stop Screen Share Immediately"
+                        },
                         onClick = onStopScreenShare,
                         style = TarmsButtonStyle.DANGER_FILLED,
                         icon = Icons.AutoMirrored.Outlined.StopScreenShare,

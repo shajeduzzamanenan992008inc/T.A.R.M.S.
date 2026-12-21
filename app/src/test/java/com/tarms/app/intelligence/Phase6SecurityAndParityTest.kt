@@ -36,7 +36,7 @@ class Phase6SecurityAndParityTest {
 
         for (c in cases) {
             val res = classifier.classify(c.text)
-            assertEquals("Label mismatch for '${c.text}'", c.expectedLabel, res.predictedLabel)
+            assertEquals("Label mismatch for '${c.text}'", c.expectedLabel, res.language)
             assertEquals(BanglishModelWeights.MODEL_VERSION, res.modelVersion)
             val pBn = res.probabilities[DetectedLanguage.BANGLISH] ?: -1f
             val pEn = res.probabilities[DetectedLanguage.ENGLISH] ?: -1f
@@ -58,7 +58,7 @@ class Phase6SecurityAndParityTest {
         )
         for (cmd in unseen) {
             val res = classifier.classify(cmd)
-            assertEquals("Expected BANGLISH for unseen '$cmd' but got ${res.predictedLabel} (${res.probabilities})", DetectedLanguage.BANGLISH, res.predictedLabel)
+            assertEquals("Expected BANGLISH for unseen '$cmd' but got ${res.language} (${res.probabilities})", DetectedLanguage.BANGLISH, res.language)
         }
 
         val config = AppConfig()

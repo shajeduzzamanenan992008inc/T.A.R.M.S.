@@ -29,6 +29,10 @@ object TarmsAccessibilityBridge {
     private val enabledState = MutableStateFlow(false)
     val isServiceConnected: StateFlow<Boolean> = enabledState.asStateFlow()
 
+    internal fun setControlServiceConnected(connected: Boolean) {
+        enabledState.value = connected || serviceRef.value?.get() != null
+    }
+
     internal fun attach(service: TarmsAccessibilityService) {
         serviceRef.value = WeakReference(service)
         enabledState.value = true
@@ -38,11 +42,12 @@ object TarmsAccessibilityBridge {
         val current = serviceRef.value?.get()
         if (current === service || current == null) {
             serviceRef.value = null
-            enabledState.value = false
+            enabledState.value = com.tarms.app.control.TarmsAccessibilityService.isConnected
         }
     }
 
     fun isServiceEnabled(context: Context): Boolean {
+        if (com.tarms.app.control.TarmsAccessibilityService.isConnected) return true
         if (serviceRef.value?.get() != null) return true
         val enabledServices = runCatching {
             Settings.Secure.getString(
@@ -50,13 +55,23 @@ object TarmsAccessibilityBridge {
                 Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES,
             )
         }.getOrNull().orEmpty()
-        return enabledServices.contains(TarmsAccessibilityService::class.java.name) ||
+        val controlClass = com.tarms.app.control.TarmsAccessibilityService::class.java.name
+        return enabledServices.contains(controlClass) ||
+            enabledServices.contains("${context.packageName}/.control.TarmsAccessibilityService") ||
+            enabledServices.contains(TarmsAccessibilityService::class.java.name) ||
             enabledServices.contains("${context.packageName}/.service.TarmsAccessibilityService")
     }
 
-    private fun activeService(): TarmsAccessibilityService? = serviceRef.value?.get()
+    private fun controlService(): com.tarms.app.control.TarmsAccessibilityService? =
+        com.tarms.app.control.TarmsAccessibilityService.activeInstance
+
+    private fun activeService(): AccessibilityService? =
+        controlService() ?: serviceRef.value?.get()
 
     suspend fun tap(x: Float, y: Float): Result<Unit> {
+        controlService()?.let { ctrl ->
+            return mapGestureResult(ctrl.performTap(x, y))
+        }
         val service = activeService()
             ?: return Result.failure(IllegalStateException("ACCESSIBILITY_NOT_ENABLED"))
         if (x < 0f || y < 0f) {
@@ -75,6 +90,9 @@ object TarmsAccessibilityBridge {
         endY: Float,
         durationMs: Long = 280L,
     ): Result<Unit> {
+        controlService()?.let { ctrl ->
+            return mapGestureResult(ctrl.performSwipe(startX, startY, endX, endY, durationMs))
+        }
         val service = activeService()
             ?: return Result.failure(IllegalStateException("ACCESSIBILITY_NOT_ENABLED"))
         if (startX < 0f || startY < 0f || endX < 0f || endY < 0f) {
@@ -123,6 +141,16 @@ object TarmsAccessibilityBridge {
     }
 
     suspend fun scroll(direction: String): Result<Unit> {
+        controlService()?.let { ctrl ->
+            val dir = when (direction.lowercase()) {
+                "up" -> com.tarms.app.command.ScrollDirection.UP
+                "down" -> com.tarms.app.command.ScrollDirection.DOWN
+                "left" -> com.tarms.app.command.ScrollDirection.LEFT
+                "right" -> com.tarms.app.command.ScrollDirection.RIGHT
+                else -> return Result.failure(IllegalArgumentException("Unsupported scroll direction '$direction'."))
+            }
+            return mapGestureResult(ctrl.performScroll(dir))
+        }
         val service = activeService()
             ?: return Result.failure(IllegalStateException("ACCESSIBILITY_NOT_ENABLED"))
         val root = service.rootInActiveWindow
@@ -159,7 +187,11 @@ object TarmsAccessibilityBridge {
         val service = activeService()
             ?: return Result.failure(IllegalStateException("ACCESSIBILITY_NOT_ENABLED"))
         val root = service.rootInActiveWindow
-            ?: return Result.failure(IllegalStateException("Active window unavailable."))
+            ?: return Result.failure(
+                UnsupportedOperationException(
+                    "UI element lookup is disabled because canRetrieveWindowContent=false enforces privacy isolation. Use coordinate tap/swipe or global navigation instead.",
+                ),
+            )
         try {
             if (isProtectedSystemPackage(root.packageName?.toString())) {
                 return Result.failure(SecurityException("Cannot automate protected system security/permission dialogs."))
@@ -189,7 +221,11 @@ object TarmsAccessibilityBridge {
         val service = activeService()
             ?: return Result.failure(IllegalStateException("ACCESSIBILITY_NOT_ENABLED"))
         val root = service.rootInActiveWindow
-            ?: return Result.failure(IllegalStateException("Active window unavailable."))
+            ?: return Result.failure(
+                UnsupportedOperationException(
+                    "Automated text entry is disabled because canRetrieveWindowContent=false enforces privacy isolation.",
+                ),
+            )
         try {
             if (isProtectedSystemPackage(root.packageName?.toString())) {
                 return Result.failure(SecurityException("Cannot enter text inside protected system security UI."))
@@ -212,6 +248,14 @@ object TarmsAccessibilityBridge {
             @Suppress("DEPRECATION")
             root.recycle()
         }
+    }
+
+    private fun mapGestureResult(result: com.tarms.app.control.GestureDispatchResult): Result<Unit> = when (result) {
+        com.tarms.app.control.GestureDispatchResult.Completed -> Result.success(Unit)
+        com.tarms.app.control.GestureDispatchResult.Cancelled -> Result.failure(IllegalStateException("Accessibility gesture cancelled."))
+        com.tarms.app.control.GestureDispatchResult.TimedOut -> Result.failure(IllegalStateException("Accessibility gesture timed out."))
+        com.tarms.app.control.GestureDispatchResult.Rejected -> Result.failure(IllegalStateException("Accessibility gesture dispatch rejected."))
+        is com.tarms.app.control.GestureDispatchResult.InvalidParameters -> Result.failure(IllegalArgumentException(result.reason))
     }
 
     private suspend fun dispatchGestureAwait(

@@ -1,11 +1,17 @@
 package com.tarms.app.presentation.screens.intelligence
 
+import android.Manifest
 import android.app.Activity
+import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.net.Uri
 import android.provider.Settings
+import androidx.core.content.ContextCompat
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.tarms.app.control.capture.DeviceCaptureManager
+import com.tarms.app.control.capture.DeviceCaptureState
 import com.tarms.app.control.controllers.AccessibilityController
 import com.tarms.app.control.controllers.AuthorizedFileEntry
 import com.tarms.app.control.controllers.FileManagementController
@@ -28,7 +34,13 @@ import com.tarms.app.core.common.TimeProvider
 import com.tarms.app.domain.repository.PairingRepository
 import com.tarms.app.intelligence.CommandLanguageHint
 import com.tarms.app.service.ScreenShareController
+import com.tarms.app.temporal.TemporalActionController
+import com.tarms.app.temporal.TemporalConversationContext
+import com.tarms.app.voice.VoiceIntelligenceController
+import com.tarms.app.voice.VoiceLanguageOption
+import com.tarms.app.voice.VoiceUiState
 import dagger.hilt.android.lifecycle.HiltViewModel
+import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
@@ -51,13 +63,21 @@ data class CommandIntelligenceUiState(
     val bluetoothPermissionGranted: Boolean = false,
     val writeSettingsGranted: Boolean = false,
     val isScreenSharing: Boolean = false,
+    val isScreenSharePending: Boolean = false,
+    val isLocalScreenCapture: Boolean = false,
     val screenShareStatus: String = "",
+    val screenShareError: String? = null,
+    val screenShareFrames: Long = 0L,
+    val screenShareResolution: String? = null,
     val activeSessionId: String? = null,
     val pendingSafAction: PendingSafUiAction? = null,
     val pendingScreenSharePrompt: Boolean = false,
     val currentVolumePercent: Int = -1,
     val currentBrightnessPercent: Int = -1,
     val registeredActions: List<RegisteredActionSpec> = emptyList(),
+    val voiceState: VoiceUiState = VoiceUiState(),
+    val temporalState: TemporalUiState = TemporalUiState(),
+    val captureState: DeviceCaptureState = DeviceCaptureState(),
 )
 
 private data class ControlCapabilityRefresh(
@@ -70,6 +90,7 @@ private data class ControlCapabilityRefresh(
 
 @HiltViewModel
 class CommandIntelligenceViewModel @Inject constructor(
+    @ApplicationContext private val appContext: Context,
     private val actionDispatcher: AndroidActionDispatcher,
     private val actionRegistry: AndroidActionRegistry,
     private val ledger: CommandExecutionLedger,
@@ -80,6 +101,10 @@ class CommandIntelligenceViewModel @Inject constructor(
     private val screenShareController: ScreenShareController,
     private val pairingRepository: PairingRepository,
     private val telegramCommandCoordinator: TelegramCommandCoordinator,
+    private val voiceController: VoiceIntelligenceController,
+    private val temporalController: TemporalActionController,
+    private val temporalContext: TemporalConversationContext,
+    private val deviceCaptureManager: DeviceCaptureManager,
     private val timeProvider: TimeProvider,
 ) : ViewModel() {
 
@@ -88,6 +113,22 @@ class CommandIntelligenceViewModel @Inject constructor(
     private val lastResultState = MutableStateFlow<ActionExecutionResult?>(null)
     private val noticeState = MutableStateFlow<String?>(null)
     private val capabilityState = MutableStateFlow(readCapabilitiesSnapshot())
+    private val notificationPermState = MutableStateFlow(temporalController.hasNotificationPermission())
+
+    init {
+        voiceController.attachHost(
+            scope = viewModelScope,
+            onTranscript = { transcript, languageHint ->
+                commandInputState.value = transcript
+                executeNaturalLanguageCommand(
+                    rawText = transcript,
+                    languageHint = languageHint,
+                    fromVoice = true,
+                )
+            },
+        )
+        voiceController.updateMicPermission(hasMicPermission())
+    }
 
     private val baseFlow = combine(
         commandInputState,
@@ -120,23 +161,61 @@ class CommandIntelligenceViewModel @Inject constructor(
         RuntimeStreamsSnapshot(approvals, entries, files, listener, shareState)
     }
 
-    val uiState: StateFlow<CommandIntelligenceUiState> = combine(
-        baseFlow,
-        runtimeStreamsFlow,
+    private val voiceAndSessionFlow = combine(
         pairingRepository.remoteSessionState,
         fileController.pendingUiAction,
         screenController.pendingScreenSharePrompt,
-    ) { base, runtime, sessionState, safAction, sharePrompt ->
+        voiceController.state,
+    ) { sessionState, safAction, sharePrompt, voiceState ->
+        VoiceAndSessionSnapshot(
+            activeSessionId = sessionState.takeIf { it.isActive }?.sessionId,
+            pendingSafAction = safAction,
+            pendingScreenSharePrompt = sharePrompt,
+            voiceState = voiceState,
+        )
+    }
+
+    private val temporalFlow = combine(
+        notificationPermState,
+        temporalController.activeTimersFlow,
+        temporalController.activeRemindersFlow,
+        temporalContext.pendingFollowUpFlow,
+        temporalContext.pendingConfirmationFlow,
+    ) { notifGranted, timers, reminders, followUp, confirm ->
+        TemporalUiState(
+            notificationPermissionGranted = notifGranted,
+            activeTimers = timers,
+            upcomingReminders = reminders,
+            pendingFollowUp = followUp,
+            pendingConfirmation = confirm,
+        )
+    }
+
+    val uiState: StateFlow<CommandIntelligenceUiState> = combine(
+        baseFlow,
+        runtimeStreamsFlow,
+        voiceAndSessionFlow,
+        temporalFlow,
+        deviceCaptureManager.state,
+    ) { base, runtime, extra, temporal, capture ->
         base.copy(
             pendingApprovals = runtime.approvals,
             ledgerEntries = runtime.entries,
             authorizedFiles = runtime.files,
             listenerState = runtime.listener,
             isScreenSharing = runtime.shareState.isSharing,
+            isScreenSharePending = runtime.shareState.isPendingStart,
+            isLocalScreenCapture = runtime.shareState.isLocalCaptureOnly,
             screenShareStatus = runtime.shareState.statusText,
-            activeSessionId = sessionState.takeIf { it.isActive }?.sessionId,
-            pendingSafAction = safAction,
-            pendingScreenSharePrompt = sharePrompt,
+            screenShareError = runtime.shareState.lastError,
+            screenShareFrames = runtime.shareState.capturedFrames,
+            screenShareResolution = runtime.shareState.captureResolution,
+            activeSessionId = extra.activeSessionId,
+            pendingSafAction = extra.pendingSafAction,
+            pendingScreenSharePrompt = extra.pendingScreenSharePrompt,
+            voiceState = extra.voiceState,
+            temporalState = temporal,
+            captureState = capture,
         )
     }.stateIn(
         scope = viewModelScope,
@@ -148,6 +227,11 @@ class CommandIntelligenceViewModel @Inject constructor(
             currentVolumePercent = capabilityState.value.volumePct,
             currentBrightnessPercent = capabilityState.value.brightnessPct,
             registeredActions = actionRegistry.allSpecs(),
+            voiceState = voiceController.state.value,
+            temporalState = TemporalUiState(
+                notificationPermissionGranted = notificationPermState.value,
+            ),
+            captureState = deviceCaptureManager.state.value,
         ),
     )
 
@@ -155,9 +239,18 @@ class CommandIntelligenceViewModel @Inject constructor(
         commandInputState.value = value
     }
 
-    fun executeNaturalLanguageCommand(rawText: String = commandInputState.value) {
+    fun executeNaturalLanguageCommand(
+        rawText: String = commandInputState.value,
+        languageHint: CommandLanguageHint = CommandLanguageHint.AUTO,
+        fromVoice: Boolean = false,
+    ) {
         val text = rawText.trim()
-        if (text.isEmpty() || runningState.value) return
+        if (text.isEmpty() || runningState.value) {
+            if (fromVoice) {
+                voiceController.onCommandDispatchSkipped()
+            }
+            return
+        }
         viewModelScope.launch {
             runningState.value = true
             noticeState.value = null
@@ -168,11 +261,14 @@ class CommandIntelligenceViewModel @Inject constructor(
                         rawText = text,
                         origin = CommandOrigin.IN_APP_OWNER_CONSOLE,
                         ownerConfirmed = false,
-                        languageHint = CommandLanguageHint.AUTO,
+                        languageHint = languageHint,
                     ),
                 )
                 lastResultState.value = result
                 capabilityState.value = readCapabilitiesSnapshot()
+                if (fromVoice) {
+                    voiceController.onCommandExecutionResult(result)
+                }
             } finally {
                 runningState.value = false
             }
@@ -213,7 +309,111 @@ class CommandIntelligenceViewModel @Inject constructor(
 
     fun refreshCapabilities() {
         capabilityState.value = readCapabilitiesSnapshot()
+        voiceController.updateMicPermission(hasMicPermission())
+        notificationPermState.value = temporalController.hasNotificationPermission()
     }
+
+    fun onNotificationPermissionResult(granted: Boolean) {
+        notificationPermState.value = granted && temporalController.hasNotificationPermission()
+        noticeState.value = if (granted) {
+            "Notification permission granted. Timers and reminders can now deliver alerts."
+        } else {
+            "Notification permission denied. Reminders and timers will be saved but alerts will not appear."
+        }
+    }
+
+    fun cancelTimer(timerId: String) {
+        viewModelScope.launch {
+            val res = temporalController.cancelTimerById(timerId)
+            lastResultState.value = res
+            noticeState.value = res.summary
+        }
+    }
+
+    fun cancelReminder(reminderId: String) {
+        viewModelScope.launch {
+            val res = temporalController.cancelReminderById(reminderId)
+            lastResultState.value = res
+            noticeState.value = res.summary
+        }
+    }
+
+    fun clearTemporalFollowUp() {
+        temporalContext.clearFollowUp()
+        noticeState.value = "Cancelled pending temporal follow-up."
+    }
+
+    fun onMicPermissionResult(granted: Boolean) {
+        voiceController.updateMicPermission(granted)
+        noticeState.value = if (granted) {
+            "Microphone permission granted. Tap Speak Command to begin a visible voice session."
+        } else {
+            "Microphone permission denied. Voice input is disabled; use the text command console below."
+        }
+    }
+
+    fun startVoiceSession() {
+        val granted = hasMicPermission()
+        voiceController.updateMicPermission(granted)
+        if (!granted) {
+            noticeState.value = "Grant microphone permission to start a voice session."
+            return
+        }
+        voiceController.startListeningSession()
+    }
+
+    fun stopVoiceSession() {
+        voiceController.stopListeningSession()
+    }
+
+    fun cancelVoiceSession() {
+        voiceController.cancelSession()
+    }
+
+    fun retryVoiceSession() {
+        voiceController.retrySession()
+    }
+
+    fun stopVoiceSpeaking() {
+        voiceController.stopSpeaking()
+    }
+
+    fun setVoiceLanguage(option: VoiceLanguageOption) {
+        voiceController.setLanguage(option)
+    }
+
+    fun setVoiceSpeechRate(rate: Float) {
+        voiceController.setSpeechRate(rate)
+    }
+
+    fun setVoicePitch(pitch: Float) {
+        voiceController.setPitch(pitch)
+    }
+
+    fun setVoiceSpeakResponses(enabled: Boolean) {
+        voiceController.setSpeakResponsesEnabled(enabled)
+    }
+
+    fun setVoiceContinuousMode(enabled: Boolean) {
+        voiceController.setContinuousModeEnabled(enabled)
+    }
+
+    fun setVoicePreferOffline(preferOffline: Boolean) {
+        voiceController.setPreferOfflineRecognition(preferOffline)
+    }
+
+    fun onVoiceLifecyclePause() {
+        voiceController.onHostPause()
+    }
+
+    override fun onCleared() {
+        voiceController.detachHost(destroyEngines = true)
+        super.onCleared()
+    }
+
+    private fun hasMicPermission(): Boolean =
+        ContextCompat.checkSelfPermission(appContext, Manifest.permission.RECORD_AUDIO) ==
+            PackageManager.PERMISSION_GRANTED
 
     fun onBluetoothPermissionResult(granted: Boolean) {
         capabilityState.value = readCapabilitiesSnapshot()
@@ -291,6 +491,62 @@ class CommandIntelligenceViewModel @Inject constructor(
         noticeState.value = "Guided screen share stopped."
     }
 
+    fun onScreenshotConsentResult(resultCode: Int, data: Intent?) {
+        if (resultCode == Activity.RESULT_OK && data != null) {
+            val started = screenShareController.requestOneShotScreenshot(resultCode, data)
+            if (!started) {
+                deviceCaptureManager.markScreenshotFailed("Android blocked starting screenshot capture service.")
+            } else {
+                deviceCaptureManager.markScreenshotStarted("Capturing screenshot via MediaProjection…")
+            }
+        } else {
+            deviceCaptureManager.markScreenshotFailed("Screenshot consent cancelled by owner.")
+        }
+    }
+
+    /**
+     * Attempts instant API 30+ Accessibility screenshot first (if enabled).
+     * Returns true if handled directly, or false if the screen should launch MediaProjection consent.
+     */
+    fun tryTakeAccessibilityScreenshot(): Boolean {
+        val service = com.tarms.app.control.TarmsAccessibilityService.activeInstance ?: return false
+        if (android.os.Build.VERSION.SDK_INT < android.os.Build.VERSION_CODES.R) return false
+        deviceCaptureManager.markScreenshotStarted("Capturing screenshot via Accessibility Service…")
+        service.takeScreenshotBitmap { result ->
+            result.onSuccess { bitmap ->
+                viewModelScope.launch(kotlinx.coroutines.Dispatchers.IO) {
+                    deviceCaptureManager.saveBitmapAsScreenshot(bitmap, "Accessibility")
+                    bitmap.recycle()
+                }
+            }.onFailure { err ->
+                deviceCaptureManager.markScreenshotFailed(err.message ?: "Accessibility screenshot failed.")
+            }
+        }
+        return true
+    }
+
+    fun hasCameraPermission(): Boolean = deviceCaptureManager.hasCameraPermission()
+
+    fun onCameraPermissionResult(granted: Boolean) {
+        deviceCaptureManager.markCameraPermissionResult(granted)
+    }
+
+    fun prepareCameraOutputUri(): Uri? = deviceCaptureManager.createPendingCameraOutputUri()
+
+    fun onCameraCaptureResult(success: Boolean) {
+        deviceCaptureManager.commitPendingCameraPhoto(success)
+    }
+
+    fun buildOpenCameraIntent(): Intent? = deviceCaptureManager.buildOpenCameraIntent()
+
+    fun buildShareCaptureIntent(): Intent? = deviceCaptureManager.buildShareCaptureIntent()
+
+    fun buildViewCaptureIntent(): Intent? = deviceCaptureManager.buildViewCaptureIntent()
+
+    fun reportCaptureError(message: String) {
+        deviceCaptureManager.markCameraError(message)
+    }
+
     fun openAccessibilitySettingsIntent(): Intent =
         accessibilityController.openAccessibilitySettingsIntent()
 
@@ -298,13 +554,16 @@ class CommandIntelligenceViewModel @Inject constructor(
         Intent(Settings.ACTION_MANAGE_WRITE_SETTINGS, Uri.parse("package:$packageName"))
             .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
 
-    private fun readCapabilitiesSnapshot(): ControlCapabilityRefresh = ControlCapabilityRefresh(
-        accessibilityEnabled = accessibilityController.isServiceEnabled(),
-        bluetoothPermissionGranted = systemController.hasBluetoothConnectPermission(),
-        writeSettingsGranted = systemController.canWriteSystemSettings(),
-        volumePct = systemController.currentVolumePercent(),
-        brightnessPct = systemController.currentBrightnessPercent(),
-    )
+    private fun readCapabilitiesSnapshot(): ControlCapabilityRefresh {
+        deviceCaptureManager.refreshPermissions()
+        return ControlCapabilityRefresh(
+            accessibilityEnabled = accessibilityController.isServiceEnabled(),
+            bluetoothPermissionGranted = systemController.hasBluetoothConnectPermission(),
+            writeSettingsGranted = systemController.canWriteSystemSettings(),
+            volumePct = systemController.currentVolumePercent(),
+            brightnessPct = systemController.currentBrightnessPercent(),
+        )
+    }
 }
 
 private data class RuntimeStreamsSnapshot(
@@ -313,4 +572,11 @@ private data class RuntimeStreamsSnapshot(
     val files: List<AuthorizedFileEntry>,
     val listener: TelegramListenerState,
     val shareState: com.tarms.app.service.ScreenShareState,
+)
+
+private data class VoiceAndSessionSnapshot(
+    val activeSessionId: String?,
+    val pendingSafAction: PendingSafUiAction?,
+    val pendingScreenSharePrompt: Boolean,
+    val voiceState: VoiceUiState,
 )

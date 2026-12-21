@@ -3,27 +3,28 @@ package com.tarms.app.networking.webrtc
 import android.app.Activity
 import android.content.Intent
 import com.tarms.app.core.common.AppResult
+import com.tarms.app.domain.model.AlertNotificationItem
+import com.tarms.app.domain.model.AlertPreferenceItem
+import com.tarms.app.domain.model.CommandHistoryPage
+import com.tarms.app.domain.model.CommandHistoryQuery
+import com.tarms.app.domain.model.DeviceGroupSummary
+import com.tarms.app.domain.model.DevicePolicyProfile
+import com.tarms.app.domain.model.InstalledAppInfo
+import com.tarms.app.domain.model.MaintenanceWindowItem
+import com.tarms.app.domain.model.ManagedDeviceItem
+import com.tarms.app.domain.model.NetworkDiagnosticResult
+import com.tarms.app.domain.model.RemoteCommandItem
+import com.tarms.app.domain.model.SecurityStatusSummary
+import com.tarms.app.domain.model.SessionTimelineItem
+import com.tarms.app.domain.model.SignedDiagnosticReport
+import com.tarms.app.domain.model.TelemetrySamplePoint
+import com.tarms.app.domain.model.TimeLimitedGrantItem
+import com.tarms.app.domain.model.TotpEnrollmentResult
 import com.tarms.app.domain.model.WebRtcIceCandidateRecord
 import com.tarms.app.domain.model.WebRtcIceServerConfig
 import com.tarms.app.domain.model.WebRtcPeerConnectionState
 import com.tarms.app.domain.model.WebRtcSignalingState
 import com.tarms.app.domain.repository.AdvancedManagementRepository
-import com.tarms.app.domain.model.AlertEventItem
-import com.tarms.app.domain.model.AppInventoryItem
-import com.tarms.app.domain.model.DeviceGroupItem
-import com.tarms.app.domain.model.DevicePolicyItem
-import com.tarms.app.domain.model.FleetDeviceSummary
-import com.tarms.app.domain.model.MaintenanceWindowItem
-import com.tarms.app.domain.model.NetworkDiagnosticsSnapshot
-import com.tarms.app.domain.model.NotificationPreferencesModel
-import com.tarms.app.domain.model.RemoteCommandItem
-import com.tarms.app.domain.model.SecurityEventItem
-import com.tarms.app.domain.model.SecurityStatusModel
-import com.tarms.app.domain.model.SessionTimelineItem
-import com.tarms.app.domain.model.SignedDiagnosticReport
-import com.tarms.app.domain.model.TelemetrySampleModel
-import com.tarms.app.domain.model.TemporaryGrantItem
-import com.tarms.app.domain.model.TotpEnrollmentResult
 import com.tarms.app.service.AndroidScreenShareController
 import com.tarms.app.service.NoOpScreenShareController
 import kotlinx.coroutines.delay
@@ -154,43 +155,42 @@ class Phase6WebRtcScreenSharingTest {
         }
 
         // Unused interface methods
-        override suspend fun fetchFleetDevices(query: String, groupId: String, tag: String, status: String) = AppResult.Success(emptyList<FleetDeviceSummary>())
-        override suspend fun uploadTelemetrySample(sample: TelemetrySampleModel) = AppResult.Success(Unit)
-        override suspend fun fetchTelemetryHistory(deviceId: String, limit: Int) = AppResult.Success(emptyList<TelemetrySampleModel>())
-        override suspend fun uploadAppInventory(deviceId: String, consentGranted: Boolean, apps: List<AppInventoryItem>) = AppResult.Success(Unit)
-        override suspend fun fetchAppInventory(deviceId: String) = AppResult.Success(emptyList<AppInventoryItem>())
-        override suspend fun uploadNetworkDiagnostics(deviceId: String, snapshot: NetworkDiagnosticsSnapshot) = AppResult.Success(Unit)
-        override suspend fun fetchNetworkDiagnostics(deviceId: String) = AppResult.Failure("NA", "NA")
-        override suspend fun fetchGroups() = AppResult.Success(emptyList<DeviceGroupItem>())
-        override suspend fun createGroup(name: String, description: String) = AppResult.Failure("NA", "NA")
-        override suspend fun assignDeviceToGroup(groupId: String, deviceId: String) = AppResult.Success(Unit)
-        override suspend fun removeDeviceFromGroup(groupId: String, deviceId: String) = AppResult.Success(Unit)
-        override suspend fun fetchPolicies() = AppResult.Success(emptyList<DevicePolicyItem>())
-        override suspend fun createPolicy(name: String, lowBatteryPct: Int, maxSessionMinutes: Int) = AppResult.Failure("NA", "NA")
+        override suspend fun fetchFleetDevices(query: String, groupId: String, tag: String, status: String) = AppResult.Success(emptyList<ManagedDeviceItem>())
+        override suspend fun uploadTelemetrySample() = AppResult.Success(Unit)
+        override suspend fun fetchTelemetryHistory(deviceId: String, limit: Int) = AppResult.Success(emptyList<TelemetrySamplePoint>())
+        override suspend fun loadLocalLauncherApps() = AppResult.Success(emptyList<InstalledAppInfo>())
+        override suspend fun syncAppInventory(apps: List<InstalledAppInfo>) = AppResult.Success(Unit)
+        override suspend fun runAndUploadNetworkDiagnostics(dnsHostname: String): AppResult<NetworkDiagnosticResult> = AppResult.Failure("NA", "NA")
+        override suspend fun fetchNetworkDiagnosticsHistory(deviceId: String) = AppResult.Success(emptyList<NetworkDiagnosticResult>())
+        override suspend fun fetchGroups() = AppResult.Success(emptyList<DeviceGroupSummary>())
+        override suspend fun createGroup(name: String, description: String): AppResult<DeviceGroupSummary> = AppResult.Failure("NA", "NA")
+        override suspend fun addDeviceToGroup(groupId: String, deviceId: String) = AppResult.Success(Unit)
+        override suspend fun updateDeviceTags(deviceId: String, tags: List<String>) = AppResult.Success(Unit)
+        override suspend fun fetchPolicies() = AppResult.Success(emptyList<DevicePolicyProfile>())
+        override suspend fun createPolicy(name: String, requireBiometric: Boolean, requireTotpSensitive: Boolean, maxSessionMinutes: Int, lowBatteryThresholdPct: Int): AppResult<DevicePolicyProfile> = AppResult.Failure("NA", "NA")
         override suspend fun assignPolicyToDevice(deviceId: String, policyId: String) = AppResult.Success(Unit)
-        override suspend fun setDeviceTag(deviceId: String, tag: String) = AppResult.Success(Unit)
-        override suspend fun fetchCommands(deviceId: String, status: String, commandType: String, query: String, fromEpochMs: Long?, toEpochMs: Long?, limit: Int, offset: Int) = AppResult.Success(emptyList<RemoteCommandItem>())
-        override suspend fun enqueueCommand(deviceId: String, sessionId: String, commandType: String, target: String, note: String) = AppResult.Failure("NA", "NA")
-        override suspend fun approveCommand(commandId: String, totpCode: String, biometricVerified: Boolean) = AppResult.Failure("NA", "NA")
-        override suspend fun rejectCommand(commandId: String, reason: String) = AppResult.Success(Unit)
-        override suspend fun cancelCommand(commandId: String) = AppResult.Success(Unit)
-        override suspend fun fetchAlerts(deviceId: String, state: String) = AppResult.Success(emptyList<AlertEventItem>())
+        override suspend fun fetchCommands(deviceId: String, status: String) = AppResult.Success(emptyList<RemoteCommandItem>())
+        override suspend fun fetchCommandHistory(query: CommandHistoryQuery) = AppResult.Success(CommandHistoryPage())
+        override suspend fun enqueueCommand(deviceId: String, sessionId: String, commandType: String, autoAuthorize: Boolean): AppResult<RemoteCommandItem> = AppResult.Failure("NA", "NA")
+        override suspend fun authorizeCommand(commandId: String, approve: Boolean, totpCode: String): AppResult<RemoteCommandItem> = AppResult.Failure("NA", "NA")
+        override suspend fun ackCommand(commandId: String, status: String, resultSummary: String): AppResult<RemoteCommandItem> = AppResult.Failure("NA", "NA")
+        override suspend fun fetchAlerts() = AppResult.Success(emptyList<AlertNotificationItem>())
         override suspend fun acknowledgeAlert(alertId: String) = AppResult.Success(Unit)
-        override suspend fun fetchNotificationPreferences() = AppResult.Success(NotificationPreferencesModel())
-        override suspend fun updateNotificationPreferences(prefs: NotificationPreferencesModel) = AppResult.Success(prefs)
-        override suspend fun fetchSecurityStatus() = AppResult.Success(SecurityStatusModel())
-        override suspend fun enrollTotp() = AppResult.Failure("NA", "NA")
-        override suspend fun verifyTotp(code: String) = AppResult.Failure("NA", "NA")
+        override suspend fun saveNotificationThresholds(enabled: Boolean, batteryThresholdPct: Int, offlineGraceSeconds: Int, dailyReportEnabled: Boolean, weeklyReportEnabled: Boolean) = AppResult.Success(Unit)
+        override suspend fun fetchAlertPreferences() = AppResult.Success(emptyList<AlertPreferenceItem>())
+        override suspend fun saveAlertPreference(alertType: String, enabled: Boolean, batteryThresholdPct: Int, offlineGraceMs: Long) = AppResult.Success(Unit)
+        override suspend fun fetchSecurityStatus(): AppResult<SecurityStatusSummary> = AppResult.Failure("NA", "NA")
+        override suspend fun enrollTotp(): AppResult<TotpEnrollmentResult> = AppResult.Failure("NA", "NA")
+        override suspend fun verifyTotp(code: String): AppResult<Int> = AppResult.Failure("NA", "NA")
         override suspend fun disableTotp(code: String) = AppResult.Success(Unit)
-        override suspend fun fetchSecurityEvents(deviceId: String) = AppResult.Success(emptyList<SecurityEventItem>())
-        override suspend fun fetchGrants() = AppResult.Success(emptyList<TemporaryGrantItem>())
-        override suspend fun createGrant(deviceId: String, scopes: List<String>, durationMinutes: Int, reason: String) = AppResult.Failure("NA", "NA")
-        override suspend fun revokeGrant(grantId: String) = AppResult.Success(Unit)
+        override suspend fun createTimeLimitedGrant(granteeLabel: String, scope: String, durationMinutes: Int, reason: String): AppResult<TimeLimitedGrantItem> = AppResult.Failure("NA", "NA")
+        override suspend fun revokeTimeLimitedGrant(grantId: String) = AppResult.Success(Unit)
+        override suspend fun acknowledgeSecurityEvent(eventId: String) = AppResult.Success(Unit)
         override suspend fun fetchMaintenanceWindows() = AppResult.Success(emptyList<MaintenanceWindowItem>())
-        override suspend fun createMaintenanceWindow(deviceId: String, label: String, durationMinutes: Int, suppressOffline: Boolean, suppressBattery: Boolean) = AppResult.Failure("NA", "NA")
+        override suspend fun createMaintenanceWindow(name: String, durationMinutes: Int, suppressOffline: Boolean, suppressBattery: Boolean): AppResult<MaintenanceWindowItem> = AppResult.Failure("NA", "NA")
         override suspend fun deactivateMaintenanceWindow(windowId: String) = AppResult.Success(Unit)
         override suspend fun fetchReports() = AppResult.Success(emptyList<SignedDiagnosticReport>())
-        override suspend fun generateSignedReport(cadence: String) = AppResult.Failure("NA", "NA")
+        override suspend fun generateSignedReport(cadence: String): AppResult<SignedDiagnosticReport> = AppResult.Failure("NA", "NA")
         override suspend fun verifySignedReport(runId: String) = AppResult.Success(false)
         override suspend fun fetchTimeline(sessionId: String, deviceId: String) = AppResult.Success(emptyList<SessionTimelineItem>())
     }

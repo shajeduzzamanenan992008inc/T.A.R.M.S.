@@ -41,6 +41,14 @@ import com.tarms.app.intelligence.OnDeviceAiCommandTranslator.Companion.ACTION_S
 import com.tarms.app.intelligence.OnDeviceAiCommandTranslator.Companion.ACTION_SET_WIFI
 import com.tarms.app.intelligence.OnDeviceAiCommandTranslator.Companion.ACTION_START_SCREEN_SHARE
 import com.tarms.app.intelligence.OnDeviceAiCommandTranslator.Companion.ACTION_STOP_SCREEN_SHARE
+import com.tarms.app.intelligence.OnDeviceAiCommandTranslator.Companion.ACTION_CANCEL_REMINDER
+import com.tarms.app.intelligence.OnDeviceAiCommandTranslator.Companion.ACTION_CANCEL_TIMER
+import com.tarms.app.intelligence.OnDeviceAiCommandTranslator.Companion.ACTION_CREATE_CALENDAR_EVENT
+import com.tarms.app.intelligence.OnDeviceAiCommandTranslator.Companion.ACTION_CREATE_REMINDER
+import com.tarms.app.intelligence.OnDeviceAiCommandTranslator.Companion.ACTION_LIST_REMINDERS
+import com.tarms.app.intelligence.OnDeviceAiCommandTranslator.Companion.ACTION_LIST_TIMERS
+import com.tarms.app.intelligence.OnDeviceAiCommandTranslator.Companion.ACTION_SET_ALARM
+import com.tarms.app.intelligence.OnDeviceAiCommandTranslator.Companion.ACTION_SET_TIMER
 import com.tarms.app.intelligence.OnDeviceAiCommandTranslator.Companion.ACTION_UNINSTALL_APP
 import com.tarms.app.intelligence.ParameterType
 import javax.inject.Inject
@@ -334,6 +342,80 @@ class AndroidActionRegistry @Inject constructor() {
         RegisteredActionSpec(
             schema = ActionSchema(actionId = ACTION_GET_DIAGNOSTICS_SUMMARY, category = "Diagnostics", description = "Read full read-only device health diagnostics summary."),
             riskLevel = RiskLevel.READ_ONLY,
+        ),
+
+        // Temporal Intelligence (Alarm, Timer, Calendar, Reminder)
+        RegisteredActionSpec(
+            schema = ActionSchema(
+                actionId = ACTION_SET_ALARM,
+                category = "Temporal",
+                description = "Prepare and open the Android Clock app with AlarmClock.ACTION_SET_ALARM after owner confirmation.",
+                parameters = listOf(ActionParameterSpec("raw_text", ParameterType.STRING, required = true)),
+            ),
+            requiresOwnerConfirmation = true,
+            riskLevel = RiskLevel.SENSITIVE_CONFIRMATION,
+            apiCompatibilityNote = "Uses official AlarmClock.ACTION_SET_ALARM with EXTRA_SKIP_UI=false; never claims saved until confirmed in Clock.",
+        ),
+        RegisteredActionSpec(
+            schema = ActionSchema(
+                actionId = ACTION_SET_TIMER,
+                category = "Temporal",
+                description = "Start a persisted countdown timer scheduled via WorkManager (inexact background delivery).",
+                parameters = listOf(ActionParameterSpec("raw_text", ParameterType.STRING, required = true)),
+            ),
+            apiCompatibilityNote = "Persisted in DataStore and scheduled with WorkManager; timing is inexact under OS Doze/battery optimization.",
+        ),
+        RegisteredActionSpec(
+            schema = ActionSchema(
+                actionId = ACTION_CANCEL_TIMER,
+                category = "Temporal",
+                description = "Cancel an active countdown timer by label, ID, or latest.",
+                parameters = listOf(ActionParameterSpec("target", ParameterType.STRING, required = false)),
+            ),
+        ),
+        RegisteredActionSpec(
+            schema = ActionSchema(
+                actionId = ACTION_LIST_TIMERS,
+                category = "Temporal",
+                description = "List active countdown timers and remaining time.",
+            ),
+            riskLevel = RiskLevel.READ_ONLY,
+        ),
+        RegisteredActionSpec(
+            schema = ActionSchema(
+                actionId = ACTION_CREATE_CALENDAR_EVENT,
+                category = "Temporal",
+                description = "Prepare and open the Android Calendar app insert screen after owner confirmation.",
+                parameters = listOf(ActionParameterSpec("raw_text", ParameterType.STRING, required = true)),
+            ),
+            requiresOwnerConfirmation = true,
+            riskLevel = RiskLevel.SENSITIVE_CONFIRMATION,
+            apiCompatibilityNote = "Uses CalendarContract.Events ACTION_INSERT with duplicate guard; never silently inserts events.",
+        ),
+        RegisteredActionSpec(
+            schema = ActionSchema(
+                actionId = ACTION_CREATE_REMINDER,
+                category = "Temporal",
+                description = "Persist and schedule a one-time or recurring reminder via WorkManager with notification delivery.",
+                parameters = listOf(ActionParameterSpec("raw_text", ParameterType.STRING, required = true)),
+            ),
+            apiCompatibilityNote = "Persisted in DataStore with boot/timezone recovery; WorkManager delivery is inexact.",
+        ),
+        RegisteredActionSpec(
+            schema = ActionSchema(
+                actionId = ACTION_LIST_REMINDERS,
+                category = "Temporal",
+                description = "List upcoming one-time and recurring reminders.",
+            ),
+            riskLevel = RiskLevel.READ_ONLY,
+        ),
+        RegisteredActionSpec(
+            schema = ActionSchema(
+                actionId = ACTION_CANCEL_REMINDER,
+                category = "Temporal",
+                description = "Cancel a scheduled reminder by label, ID, or latest.",
+                parameters = listOf(ActionParameterSpec("target", ParameterType.STRING, required = false)),
+            ),
         ),
     )
 

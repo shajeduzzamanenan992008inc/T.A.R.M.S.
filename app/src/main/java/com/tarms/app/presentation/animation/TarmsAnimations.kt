@@ -19,6 +19,7 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
 import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.Canvas
@@ -32,12 +33,15 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
@@ -67,6 +71,7 @@ import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.rotate
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
@@ -74,9 +79,12 @@ import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
@@ -797,28 +805,10 @@ fun TarmsStartupAnimation(
     }
 }
 
-private data class ShutdownParticle(
-    val angleDeg: Float,
-    val startDistanceFraction: Float,
-    val radiusDp: Float,
-    val speed: Float,
-    val phase: Float,
-)
-
-private val SHUTDOWN_PARTICLES = List(16) { index ->
-    ShutdownParticle(
-        angleDeg = index * 22.5f,
-        startDistanceFraction = 0.56f + (index % 4) * 0.08f,
-        radiusDp = 1.4f + (index % 3) * 0.5f,
-        speed = 0.85f + (index % 5) * 0.14f,
-        phase = (index * 0.13f) % 1f,
-    )
-}
-
 /**
- * Full-screen cybersecurity shutdown collapse controller driven by [TARMSAnimationEngine].
- * Smoothly interpolates discrete external progress updates to eliminate frame jitter and
- * drives all animated geometry inside draw/graphicsLayer phases for silky 60fps playback.
+ * Full-screen Security Lockdown Blast-Shutter & Hex Seal Collapse controller driven by
+ * [TARMSAnimationEngine]. Smoothly interpolates discrete external progress updates to eliminate
+ * frame jitter and drives all animated geometry inside draw/graphicsLayer phases for silky 60fps playback.
  */
 @Composable
 fun TarmsShutdownAnimation(
@@ -875,17 +865,18 @@ fun TarmsShutdownAnimation(
 
     val spinState: State<Float>
     if (visible && !reducedMotion) {
-        val infinite = rememberInfiniteTransition(label = "shutdownReactor")
+        val infinite = rememberInfiniteTransition(label = "shutdownSealSpin")
         spinState = infinite.animateFloat(
             initialValue = 0f,
             targetValue = 360f,
-            animationSpec = infiniteRepeatable(tween(2400, easing = LinearEasing)),
-            label = "reactorSpin",
+            animationSpec = infiniteRepeatable(tween(2800, easing = LinearEasing)),
+            label = "sealSpin",
         )
     } else {
         spinState = remember { mutableFloatStateOf(0f) }
     }
 
+    val collapseProgressState = remember(collapseProgress) { collapseProgress.asState() }
     val standaloneElapsedFraction by remember {
         derivedStateOf { (1f - collapseProgress.value).coerceIn(0f, 1f) }
     }
@@ -904,10 +895,15 @@ fun TarmsShutdownAnimation(
         exit = TARMSAnimationEngine.shutdownExitTransition(reducedMotion),
         modifier = modifier,
     ) {
+        val extended = LocalTarmsColors.current
         val primary = TARMSColors.CyanPrimary
         val warning = TARMSColors.Warning
         val errorAccent = TARMSColors.Error
-        val deepShutdownBg = Color(0xFF04070D)
+        val deepShutdownBg = TARMSColors.BackgroundPrimary
+        val phaseAccent = when {
+            elapsedFraction < 0.45f -> lerp(primary, warning, (elapsedFraction / 0.45f).coerceIn(0f, 1f))
+            else -> lerp(warning, errorAccent, ((elapsedFraction - 0.45f) / 0.40f).coerceIn(0f, 1f))
+        }
 
         Box(
             modifier = Modifier
@@ -923,153 +919,68 @@ fun TarmsShutdownAnimation(
                 .testTag("tarms_shutdown_overlay"),
             contentAlignment = Alignment.Center,
         ) {
-            // Full-screen GPU-driven power-down reactor, discharge wave, inward particles & shutter beam
-            Canvas(modifier = Modifier.fillMaxSize()) {
-                val w = size.width
-                val h = size.height
-                val center = Offset(w / 2f, h / 2f)
-                val p = collapseProgress.value.coerceIn(0f, 1f) // 1 -> 0
-                val elapsed = 1f - p // 0 -> 1
-                val baseRadius = size.minDimension * 0.36f
-                val activeRadius = (baseRadius * (0.24f + 0.76f * p)).coerceAtLeast(12f)
-                val spin = spinState.value * (0.35f + 0.65f * p)
-
-                // Darkening radial vignette pulling energy to center
-                drawRect(
-                    brush = Brush.radialGradient(
-                        colors = listOf(
-                            errorAccent.copy(alpha = (0.22f * p + 0.06f).coerceIn(0f, 0.30f)),
-                            primary.copy(alpha = 0.08f * p),
-                            deepShutdownBg.copy(alpha = 0.98f),
-                        ),
-                        center = center,
-                        radius = (size.maxDimension * (0.52f + 0.25f * p)).coerceAtLeast(1f),
-                    ),
-                )
-
-                // Expanding discharge shockwave during first 55% of shutdown
-                if (elapsed < 0.65f) {
-                    val waveP = (elapsed / 0.65f).coerceIn(0f, 1f)
-                    drawCircle(
-                        color = errorAccent.copy(alpha = (1f - waveP) * 0.42f),
-                        radius = baseRadius * (0.45f + 0.95f * waveP),
-                        center = center,
-                        style = Stroke(width = (3.0f - 2.2f * waveP).dp.toPx()),
-                    )
-                }
-
-                // Inward-drifting energy particles converging on the core
-                SHUTDOWN_PARTICLES.forEachIndexed { idx, sp ->
-                    val localT = (elapsed * sp.speed + sp.phase) % 1f
-                    val dist = baseRadius * sp.startDistanceFraction * (1f - localT * 0.85f)
-                    val angleRad = Math.toRadians((sp.angleDeg + spin * 0.35f).toDouble())
-                    val px = center.x + (dist * cos(angleRad)).toFloat()
-                    val py = center.y + (dist * sin(angleRad)).toFloat()
-                    val particleColor = when (idx % 3) {
-                        0 -> errorAccent
-                        1 -> warning
-                        else -> primary
-                    }
-                    drawCircle(
-                        color = particleColor.copy(alpha = ((1f - localT) * 0.72f * p).coerceIn(0f, 0.8f)),
-                        radius = sp.radiusDp.dp.toPx(),
-                        center = Offset(px, py),
-                    )
-                }
-
-                // Outer segmented decelerating reactor arcs
-                rotate(degrees = spin, pivot = center) {
-                    val arcSize = Size(activeRadius * 2f, activeRadius * 2f)
-                    val arcTopLeft = Offset(center.x - activeRadius, center.y - activeRadius)
-                    val sweep = (78f * (0.28f + 0.72f * p)).coerceAtLeast(14f)
-                    for (i in 0 until 3) {
-                        drawArc(
-                            brush = Brush.sweepGradient(
-                                colors = listOf(primary, warning, errorAccent, primary),
-                                center = center,
-                            ),
-                            startAngle = i * 120f,
-                            sweepAngle = sweep,
-                            useCenter = false,
-                            topLeft = arcTopLeft,
-                            size = arcSize,
-                            style = Stroke(width = 3.dp.toPx(), cap = StrokeCap.Round),
-                            alpha = (0.35f + 0.6f * p).coerceIn(0f, 1f),
-                        )
-                    }
-                }
-
-                // Counter-rotating dashed inner lock ring collapsing smoothly
-                rotate(degrees = -spin * 1.4f, pivot = center) {
-                    drawCircle(
-                        color = errorAccent.copy(alpha = (0.28f + 0.55f * p).coerceIn(0f, 0.85f)),
-                        radius = activeRadius * 0.74f,
-                        center = center,
-                        style = Stroke(
-                            width = 1.6.dp.toPx(),
-                            pathEffect = PathEffect.dashPathEffect(floatArrayOf(12f, 10f)),
-                        ),
-                    )
-                }
-
-                // Inner pulsing power core glow
-                drawCircle(
-                    brush = Brush.radialGradient(
-                        colors = listOf(
-                            errorAccent.copy(alpha = 0.28f * (0.4f + 0.6f * p)),
-                            Color.Transparent,
-                        ),
-                        center = center,
-                        radius = activeRadius * 0.62f,
-                    ),
-                    radius = activeRadius * 0.62f,
-                    center = center,
-                )
-
-                // Sleek CRT horizontal beam shutter during final 18% of shutdown
-                if (elapsed > 0.82f) {
-                    val shutterT = ((elapsed - 0.82f) / 0.18f).coerceIn(0f, 1f)
-                    val beamHalfW = (w * 0.48f) * (1f - shutterT * 0.82f)
-                    drawLine(
-                        brush = Brush.horizontalGradient(
-                            colors = listOf(Color.Transparent, primary, errorAccent, Color.Transparent),
-                            startX = center.x - beamHalfW,
-                            endX = center.x + beamHalfW,
-                        ),
-                        start = Offset(center.x - beamHalfW, center.y),
-                        end = Offset(center.x + beamHalfW, center.y),
-                        strokeWidth = (2.8f * (1f - shutterT * 0.5f)).dp.toPx(),
-                        cap = StrokeCap.Round,
-                    )
-                }
-            }
+            // Full-bleed edge-to-edge blast shutters, 3-stage hex vault seal, and seam collapse
+            TarmsShutdownLockdownCanvas(
+                collapseProgressState = collapseProgressState,
+                ambientSpinState = spinState,
+                primary = primary,
+                warning = warning,
+                errorAccent = errorAccent,
+                backdrop = extended.navyBackdrop,
+                modifier = Modifier.fillMaxSize(),
+            )
 
             Column(
                 modifier = Modifier
-                    .padding(28.dp)
+                    .windowInsetsPadding(WindowInsets.safeDrawing)
+                    .padding(horizontal = 28.dp, vertical = 24.dp)
                     .graphicsLayer {
                         val p = collapseProgress.value.coerceIn(0f, 1f)
-                        val s = 0.84f + 0.16f * p
+                        val s = 0.86f + 0.14f * p
                         scaleX = s
                         scaleY = s
-                        alpha = (0.35f + 0.65f * p).coerceIn(0f, 1f)
+                        alpha = (0.18f + 0.82f * p).coerceIn(0f, 1f)
                     },
                 horizontalAlignment = Alignment.CenterHorizontally,
                 verticalArrangement = Arrangement.spacedBy(12.dp),
             ) {
-                TarmsAnimatedEmblem(size = 98.dp, animate = !reducedMotion)
-
-                Text(
-                    text = "SYSTEM SHUTDOWN",
-                    style = MaterialTheme.typography.labelLarge,
-                    color = errorAccent,
+                TarmsHexEmblemCore(
+                    progressState = collapseProgressState,
+                    primary = primary,
+                    secondary = warning,
+                    success = errorAccent,
+                    accentOverride = phaseAccent,
+                    size = 104.dp,
+                    animateSheen = !reducedMotion,
                 )
+
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(6.dp)
+                            .clip(CircleShape)
+                            .background(phaseAccent),
+                    )
+                    Text(
+                        text = "SYSTEM SHUTDOWN",
+                        style = MaterialTheme.typography.labelLarge.copy(
+                            fontFamily = FontFamily.Monospace,
+                            fontWeight = FontWeight.SemiBold,
+                            letterSpacing = 2.sp,
+                        ),
+                        color = phaseAccent,
+                    )
+                }
 
                 AnimatedContent(
                     targetState = dynamicStageLabel,
                     transitionSpec = {
-                        fadeIn(tween(160, easing = FastOutSlowInEasing)) togetherWith
-                            fadeOut(tween(120, easing = FastOutSlowInEasing))
+                        (fadeIn(tween(150, easing = FastOutSlowInEasing)) +
+                            slideInVertically(tween(150)) { -it / 3 }) togetherWith
+                            fadeOut(tween(110, easing = FastOutSlowInEasing))
                     },
                     label = "shutdownStageCrossfade",
                 ) { label ->
@@ -1083,37 +994,46 @@ fun TarmsShutdownAnimation(
 
                 Spacer(modifier = Modifier.height(2.dp))
 
-                // Smooth glowing cyan-to-crimson discharge bar
-                Canvas(
-                    modifier = Modifier
-                        .width(210.dp)
-                        .height(6.dp)
-                        .clip(CircleShape),
+                // 3-Stage lockdown progress rail synced to Keystore / TLS / Ephemeral Buffers
+                Row(
+                    modifier = Modifier.width(220.dp),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
                 ) {
-                    val corner = CornerRadius(size.height / 2f, size.height / 2f)
-                    drawRoundRect(
-                        color = TARMSColors.BorderOutline,
-                        cornerRadius = corner,
-                    )
-                    val fillFraction = (1f - collapseProgress.value).coerceIn(0f, 1f)
-                    val fillW = size.width * fillFraction
-                    if (fillW > 0f) {
-                        drawRoundRect(
-                            brush = Brush.horizontalGradient(
-                                colors = listOf(primary, warning, errorAccent),
-                                startX = 0f,
-                                endX = size.width,
-                            ),
-                            size = Size(fillW, size.height),
-                            cornerRadius = corner,
-                        )
+                    val stageBounds = listOf(0f to 0.28f, 0.28f to 0.62f, 0.62f to 1f)
+                    val stageColors = listOf(primary, warning, errorAccent)
+                    stageBounds.forEachIndexed { idx, (start, end) ->
+                        val segColor = stageColors[idx]
+                        Canvas(
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(5.dp)
+                                .clip(CircleShape),
+                        ) {
+                            val corner = CornerRadius(size.height / 2f, size.height / 2f)
+                            drawRoundRect(
+                                color = TARMSColors.BorderOutline.copy(alpha = 0.7f),
+                                cornerRadius = corner,
+                            )
+                            val elapsed = (1f - collapseProgressState.value).coerceIn(0f, 1f)
+                            val segProgress = ((elapsed - start) / (end - start)).coerceIn(0f, 1f)
+                            if (segProgress > 0f) {
+                                drawRoundRect(
+                                    color = segColor,
+                                    size = Size(size.width * segProgress, size.height),
+                                    cornerRadius = corner,
+                                )
+                            }
+                        }
                     }
                 }
 
                 Text(
-                    text = "$shutdownPercent%",
-                    style = MaterialTheme.typography.labelMedium,
-                    color = errorAccent.copy(alpha = 0.9f),
+                    text = "${shutdownPercent.toString().padStart(2, '0')}%",
+                    style = MaterialTheme.typography.labelMedium.copy(
+                        fontFamily = FontFamily.Monospace,
+                        fontWeight = FontWeight.SemiBold,
+                    ),
+                    color = phaseAccent.copy(alpha = 0.92f),
                 )
             }
         }

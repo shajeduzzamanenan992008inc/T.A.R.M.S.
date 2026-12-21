@@ -59,9 +59,21 @@ import com.tarms.app.intelligence.OnDeviceAiCommandTranslator.Companion.ACTION_S
 import com.tarms.app.intelligence.OnDeviceAiCommandTranslator.Companion.ACTION_SET_WIFI
 import com.tarms.app.intelligence.OnDeviceAiCommandTranslator.Companion.ACTION_START_SCREEN_SHARE
 import com.tarms.app.intelligence.OnDeviceAiCommandTranslator.Companion.ACTION_STOP_SCREEN_SHARE
+import com.tarms.app.intelligence.OnDeviceAiCommandTranslator.Companion.ACTION_CANCEL_REMINDER
+import com.tarms.app.intelligence.OnDeviceAiCommandTranslator.Companion.ACTION_CANCEL_TIMER
+import com.tarms.app.intelligence.OnDeviceAiCommandTranslator.Companion.ACTION_CREATE_CALENDAR_EVENT
+import com.tarms.app.intelligence.OnDeviceAiCommandTranslator.Companion.ACTION_CREATE_REMINDER
+import com.tarms.app.intelligence.OnDeviceAiCommandTranslator.Companion.ACTION_LIST_REMINDERS
+import com.tarms.app.intelligence.OnDeviceAiCommandTranslator.Companion.ACTION_LIST_TIMERS
+import com.tarms.app.intelligence.OnDeviceAiCommandTranslator.Companion.ACTION_SET_ALARM
+import com.tarms.app.intelligence.OnDeviceAiCommandTranslator.Companion.ACTION_SET_TIMER
 import com.tarms.app.intelligence.OnDeviceAiCommandTranslator.Companion.ACTION_UNINSTALL_APP
 import com.tarms.app.intelligence.StructuredCommand
 import com.tarms.app.security.validation.SecurityValidator
+import com.tarms.app.temporal.PendingTemporalConfirmation
+import com.tarms.app.temporal.TemporalActionController
+import com.tarms.app.temporal.TemporalActionType
+import com.tarms.app.temporal.TemporalConversationContext
 import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -106,6 +118,8 @@ class AndroidActionDispatcher @Inject constructor(
     private val screenController: ScreenSessionController,
     private val fileController: FileManagementController,
     private val diagnosticsController: DiagnosticsActionController,
+    private val temporalController: TemporalActionController,
+    private val temporalContext: TemporalConversationContext,
     private val auditLogRepository: AuditLogRepository,
     private val securityValidator: SecurityValidator,
     private val timeProvider: TimeProvider,
@@ -126,6 +140,74 @@ class AndroidActionDispatcher @Inject constructor(
                 summary = "Duplicate command '${envelope.commandId}' rejected (already executed as ${cached.status.name}).",
                 errorCode = "DUPLICATE_COMMAND_REPLAY",
                 executedAtEpochMs = now,
+            )
+        }
+
+        // Multi-turn temporal confirmation reply (e.g., "হ্যাঁ"/"yes" or "না"/"cancel") for same origin/sender.
+        val pendingConfirm = temporalContext.getActiveConfirmation(now)
+        if (pendingConfirm != null &&
+            pendingConfirm.origin == envelope.origin &&
+            pendingConfirm.senderChatId == envelope.senderChatId
+        ) {
+            val reply = TemporalConversationContext.parseConfirmationReply(envelope.rawText)
+            if (reply != null) {
+                temporalContext.clearConfirmation()
+                return resolvePendingApproval(pendingConfirm.commandId, approve = reply)
+                    ?: ActionExecutionResult(
+                        commandId = envelope.commandId,
+                        actionId = pendingConfirm.actionId,
+                        status = ActionExecutionStatus.REJECTED,
+                        summary = "Pending confirmation expired or was already resolved.",
+                        errorCode = "CONFIRMATION_EXPIRED",
+                        executedAtEpochMs = now,
+                    )
+            }
+        }
+
+        // Multi-turn temporal clarification follow-up (e.g., "শুক্রবার একটা reminder দাও" -> "সকাল ৯টা").
+        val pendingFollowUp = temporalContext.getActiveFollowUp(now)
+        if (pendingFollowUp != null &&
+            (pendingFollowUp.origin.isBlank() || pendingFollowUp.origin == envelope.origin.name) &&
+            pendingFollowUp.senderChatId == envelope.senderChatId
+        ) {
+            val cancelReply = TemporalConversationContext.parseConfirmationReply(envelope.rawText)
+            if (cancelReply == false) {
+                temporalContext.clearFollowUp()
+                return ActionExecutionResult(
+                    commandId = envelope.commandId,
+                    actionId = actionIdForTemporalType(pendingFollowUp.actionType),
+                    status = ActionExecutionStatus.REJECTED,
+                    summary = "Cancelled pending temporal request.",
+                    errorCode = "TEMPORAL_FLOW_CANCELLED",
+                    executedAtEpochMs = now,
+                )
+            }
+            temporalContext.clearFollowUp()
+            val mergedRaw = "${pendingFollowUp.partial.rawText} ${envelope.rawText}".trim().takeLast(240)
+            val actionId = actionIdForTemporalType(pendingFollowUp.actionType)
+            return dispatchStructured(
+                CommandExecutionRequest(
+                    commandId = envelope.commandId,
+                    rawCommandText = mergedRaw,
+                    structuredCommand = StructuredCommand(
+                        actionId = actionId,
+                        parameters = mapOf("raw_text" to mergedRaw),
+                        confidence = 0.94f,
+                        detectedLanguage = if (envelope.languageHint == CommandLanguageHint.AUTO) {
+                            pendingFollowUp.partial.detectedLanguage
+                        } else {
+                            envelope.languageHint
+                        },
+                        normalizedCommand = mergedRaw.lowercase(),
+                        parserSource = "TEMPORAL_FOLLOW_UP",
+                    ),
+                    origin = envelope.origin,
+                    senderChatId = envelope.senderChatId,
+                    deviceId = envelope.deviceId,
+                    sessionId = envelope.sessionId,
+                    ownerConfirmed = envelope.ownerConfirmed,
+                    requestedAtEpochMs = now,
+                ),
             )
         }
 
@@ -241,11 +323,25 @@ class AndroidActionDispatcher @Inject constructor(
                     if (list.any { it.request.commandId == request.commandId }) list
                     else listOf(PendingOwnerCommandApproval(request, outcome.promptMessage)) + list
                 }
+                if (request.structuredCommand.actionId == ACTION_SET_ALARM ||
+                    request.structuredCommand.actionId == ACTION_CREATE_CALENDAR_EVENT
+                ) {
+                    temporalContext.setPendingConfirmation(
+                        PendingTemporalConfirmation(
+                            commandId = request.commandId,
+                            actionId = request.structuredCommand.actionId,
+                            origin = request.origin,
+                            senderChatId = request.senderChatId,
+                            summary = outcome.promptMessage,
+                            createdAtEpochMs = now,
+                        ),
+                    )
+                }
                 val res = ActionExecutionResult(
                     commandId = request.commandId,
                     actionId = request.structuredCommand.actionId,
                     status = ActionExecutionStatus.NEEDS_USER_ACTION,
-                    summary = outcome.promptMessage,
+                    summary = "${outcome.promptMessage} Reply 'Yes'/'হ্যাঁ' to confirm or 'No'/'না' to cancel.",
                     errorCode = "OWNER_CONFIRMATION_REQUIRED",
                     userActionHint = "Approve or deny this pending sensitive command inside T.A.R.M.S.",
                     executedAtEpochMs = now,
@@ -284,6 +380,18 @@ class AndroidActionDispatcher @Inject constructor(
                     )
                 }
 
+                // Stamp origin/sender onto any newly created temporal clarification follow-up.
+                if (result.errorCode == "TEMPORAL_CLARIFICATION_REQUIRED") {
+                    temporalContext.getActiveFollowUp(timeProvider.nowEpochMs())?.let { followUp ->
+                        temporalContext.setPendingFollowUp(
+                            followUp.copy(
+                                origin = request.origin.name,
+                                senderChatId = request.senderChatId,
+                            ),
+                        )
+                    }
+                }
+
                 ledger.recordExecution(request.origin, result)
                 auditLogRepository.append(
                     category = AuditCategory.SYSTEM,
@@ -308,6 +416,9 @@ class AndroidActionDispatcher @Inject constructor(
         val pending = pendingApprovalsState.value.firstOrNull { it.request.commandId == commandId }
             ?: return null
         pendingApprovalsState.update { list -> list.filterNot { it.request.commandId == commandId } }
+        if (temporalContext.pendingConfirmationFlow.value?.commandId == commandId) {
+            temporalContext.clearConfirmation()
+        }
         return if (approve) {
             dispatchStructured(
                 pending.request.copy(
@@ -383,6 +494,16 @@ class AndroidActionDispatcher @Inject constructor(
         ACTION_GET_DIAGNOSTICS_SUMMARY,
         -> diagnosticsController.execute(commandId, command)
 
+        ACTION_SET_ALARM,
+        ACTION_SET_TIMER,
+        ACTION_CANCEL_TIMER,
+        ACTION_LIST_TIMERS,
+        ACTION_CREATE_CALENDAR_EVENT,
+        ACTION_CREATE_REMINDER,
+        ACTION_LIST_REMINDERS,
+        ACTION_CANCEL_REMINDER,
+        -> temporalController.execute(commandId, command)
+
         else -> ActionExecutionResult(
             commandId = commandId,
             actionId = command.actionId,
@@ -391,5 +512,12 @@ class AndroidActionDispatcher @Inject constructor(
             errorCode = "NO_CONTROLLER",
             executedAtEpochMs = timeProvider.nowEpochMs(),
         )
+    }
+
+    private fun actionIdForTemporalType(type: TemporalActionType): String = when (type) {
+        TemporalActionType.ALARM -> ACTION_SET_ALARM
+        TemporalActionType.TIMER -> ACTION_SET_TIMER
+        TemporalActionType.CALENDAR_EVENT -> ACTION_CREATE_CALENDAR_EVENT
+        TemporalActionType.REMINDER -> ACTION_CREATE_REMINDER
     }
 }

@@ -15,10 +15,13 @@ import javax.inject.Singleton
 data class ScreenShareState(
     val isSharing: Boolean = false,
     val isLiveVideoStreaming: Boolean = false,
+    val isLocalCaptureOnly: Boolean = false,
     val webrtcPeerState: String = "IDLE",
     val turnConfigured: Boolean = false,
     val sessionId: String? = null,
     val startedAtEpochMs: Long? = null,
+    val capturedFrames: Long = 0L,
+    val captureResolution: String? = null,
     val statusText: String = "Guided screen share is off.",
     val lastError: String? = null,
     val isPendingStart: Boolean = false,
@@ -27,6 +30,7 @@ data class ScreenShareState(
 interface ScreenShareController {
     val state: StateFlow<ScreenShareState>
     fun startSharing(resultCode: Int, data: Intent?, sessionId: String): Boolean
+    fun requestOneShotScreenshot(resultCode: Int, data: Intent?): Boolean = false
     fun stopSharing(reason: String = "Stopped by device owner")
 }
 
@@ -102,13 +106,36 @@ class AndroidScreenShareController @Inject constructor(
         }
     }
 
+    override fun requestOneShotScreenshot(resultCode: Int, data: Intent?): Boolean {
+        if (resultCode != Activity.RESULT_OK || data == null) {
+            return false
+        }
+        val intent = ScreenShareForegroundService.createScreenshotIntent(
+            context = context,
+            resultCode = resultCode,
+            projectionData = data,
+        )
+        return try {
+            ContextCompat.startForegroundService(context, intent)
+            true
+        } catch (e: Exception) {
+            markFailed(e.message ?: "Android blocked starting screenshot capture service.")
+            false
+        }
+    }
+
     override fun stopSharing(reason: String) {
         val wasActiveOrPending = mutableState.value.isSharing || mutableState.value.isPendingStart
         mutableState.value = ScreenShareState(
             isSharing = false,
+            isLiveVideoStreaming = false,
+            isLocalCaptureOnly = false,
+            webrtcPeerState = "CLOSED",
             isPendingStart = false,
             sessionId = null,
             startedAtEpochMs = null,
+            capturedFrames = 0L,
+            captureResolution = null,
             statusText = reason,
             lastError = null,
         )
@@ -119,24 +146,55 @@ class AndroidScreenShareController @Inject constructor(
         }
     }
 
-    internal fun markStarted(sessionId: String) {
+    internal fun markStarted(sessionId: String, resolution: String? = null) {
         mutableState.value = ScreenShareState(
             isSharing = true,
             isPendingStart = false,
             sessionId = sessionId,
             startedAtEpochMs = timeProvider.nowEpochMs(),
+            captureResolution = resolution,
             statusText = "Guided screen share active with foreground notification (zero disk capture).",
             lastError = null,
+        )
+    }
+
+    internal fun markLocalStarted(sessionId: String, resolution: String, note: String) {
+        mutableState.value = ScreenShareState(
+            isSharing = true,
+            isLiveVideoStreaming = false,
+            isLocalCaptureOnly = true,
+            webrtcPeerState = "LOCAL_CAPTURE",
+            isPendingStart = false,
+            sessionId = sessionId,
+            startedAtEpochMs = timeProvider.nowEpochMs(),
+            capturedFrames = 0L,
+            captureResolution = resolution,
+            statusText = note,
+            lastError = null,
+        )
+    }
+
+    internal fun updateLocalCaptureStats(frames: Long, resolution: String) {
+        val current = mutableState.value
+        if (!current.isSharing) return
+        mutableState.value = current.copy(
+            capturedFrames = frames,
+            captureResolution = resolution,
         )
     }
 
     internal fun markFailed(error: String) {
         mutableState.value = ScreenShareState(
             isSharing = false,
+            isLiveVideoStreaming = false,
+            isLocalCaptureOnly = false,
+            webrtcPeerState = "FAILED",
             isPendingStart = false,
             sessionId = null,
             startedAtEpochMs = null,
-            statusText = "Guided screen share stopped.",
+            capturedFrames = 0L,
+            captureResolution = null,
+            statusText = "Screen share failed to start.",
             lastError = error,
         )
     }
@@ -168,9 +226,13 @@ class AndroidScreenShareController @Inject constructor(
         mutableState.value = ScreenShareState(
             isSharing = false,
             isLiveVideoStreaming = false,
+            isLocalCaptureOnly = false,
             webrtcPeerState = "CLOSED",
+            isPendingStart = false,
             sessionId = null,
             startedAtEpochMs = null,
+            capturedFrames = 0L,
+            captureResolution = null,
             statusText = reason,
             lastError = null,
         )
