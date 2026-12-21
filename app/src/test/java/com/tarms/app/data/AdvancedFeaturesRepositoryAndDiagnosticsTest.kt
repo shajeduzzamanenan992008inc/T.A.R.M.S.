@@ -226,7 +226,21 @@ class AdvancedFeaturesRepositoryAndDiagnosticsTest {
         assertTrue(totp is AppResult.Success)
         assertEquals("JBSWY3DPEHPK3PXP", (totp as AppResult.Success).data.secretBase32)
 
-        val signalingClient = WebRtcSignalingClient(repo, clock)
+        val signalingClient = WebRtcSignalingClient(
+            advancedRepository = repo,
+            mediaBackend = object : com.tarms.app.networking.webrtc.WebRtcMediaBackend {
+                override fun startCaptureAndCreateOffer(
+                    projectionData: android.content.Intent,
+                    iceServers: List<com.tarms.app.domain.model.WebRtcIceServerConfig>,
+                    profile: com.tarms.app.networking.webrtc.CaptureProfile,
+                    callbacks: com.tarms.app.networking.webrtc.WebRtcMediaCallbacks,
+                ) = Unit
+                override fun applyRemoteAnswer(answerSdp: String): Boolean = false
+                override fun addRemoteIceCandidate(candidate: com.tarms.app.networking.webrtc.LocalIceCandidatePayload): Boolean = false
+                override fun restartIce(): Boolean = false
+                override fun stopAndRelease() = Unit
+            },
+        )
         val blockedOffer = signalingClient.startSignalingSession("sess_adv_1", consentGranted = false)
         assertTrue(blockedOffer is AppResult.Failure)
 

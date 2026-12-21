@@ -3,7 +3,8 @@ package com.tarms.app.intelligence
 import java.util.Locale
 
 /**
- * On-device built-in AI Command Translator for T.A.R.M.S.
+ * Deterministic rule + hybrid lexical/phonetic command translator for T.A.R.M.S.
+ * (Honest capability note: NOT a neural LLM.)
  *
  * PRIVACY GUARANTEE:
  * Receives ONLY [CommandTranslationInput] containing:
@@ -15,7 +16,7 @@ import java.util.Locale
  * screen contents, installed-app lists, or diagnostic telemetry.
  */
 class OnDeviceAiCommandTranslator(
-    private val semanticScorer: SemanticCommandScorer = NoOpSemanticCommandScorer,
+    private val semanticScorer: SemanticCommandScorer = HybridLexicalSemanticScorer(),
 ) : AiCommandTranslator {
 
     override fun translate(input: CommandTranslationInput): CommandTranslationOutcome {

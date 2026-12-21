@@ -1,7 +1,9 @@
 package com.tarms.app.command
 
 import com.tarms.app.intelligence.CommandIntentSchema
+import com.tarms.app.intelligence.CommandUnderstandingResult
 import com.tarms.app.intelligence.HybridSpellingCorrector
+import com.tarms.app.intelligence.lid.LanguageIdResult
 import java.util.Locale
 import javax.inject.Inject
 import javax.inject.Singleton
@@ -11,20 +13,54 @@ import kotlin.math.abs
  * Privacy-isolated command translator.
  *
  * Strictly accepts ONLY raw Telegram command text ([String]) and outputs a predefined
- * [TranslatedCommand]. It has zero Android [android.content.Context], zero access to SMS,
- * contacts, call logs, photos, videos, files, location, camera, microphone, screen contents,
- * or device diagnostics.
+ * [TranslatedCommand] or [CommandUnderstandingResult]. It has zero Android
+ * [android.content.Context], zero access to SMS, contacts, call logs, photos, videos, files,
+ * location, camera, microphone, screen contents, or device diagnostics.
  *
  * Supports English, Bangla script, Banglish, Romanized Bangla, Bangla numerals, natural-language
- * synonyms, and fuzzy matching for common spelling mistakes using a deterministic local parser
- * (no paid external APIs or unnecessary cloud dependencies).
+ * synonyms, and fuzzy matching for common spelling mistakes using a deterministic local rule +
+ * hybrid spelling/phonetic engine (NOT a neural LLM; no paid external APIs required).
  */
 interface CommandTranslator {
     fun translate(commandText: String): TranslatedCommand
+
+    fun translateWithLanguage(
+        commandText: String,
+        languageResult: LanguageIdResult? = null,
+    ): CommandUnderstandingResult = CommandUnderstandingResult.fromLanguageAndTranslation(
+        rawText = commandText.trim(),
+        normalizedText = commandText.trim().lowercase(Locale.ROOT),
+        languageResult = languageResult,
+        translatedCommand = translate(commandText),
+    )
 }
 
 @Singleton
 class LocalNaturalLanguageCommandTranslator @Inject constructor() : CommandTranslator {
+
+    override fun translateWithLanguage(
+        commandText: String,
+        languageResult: LanguageIdResult?,
+    ): CommandUnderstandingResult {
+        val raw = commandText.trim()
+        val stripped = LEADING_COMMAND_PREFIX_REGEX.replace(raw, "").trim()
+        val normalized = normalizePhrases(
+            normalizeDigits(stripped).lowercase(Locale.ROOT)
+                .replace(PUNCTUATION_REGEX, " ")
+                .replace(WHITESPACE_REGEX, " ")
+                .trim(),
+        )
+        val translated = translate(commandText)
+        val needsCloud = translated.action is CommandAction.Unknown ||
+            (languageResult?.needsCloudFallback == true && translated.confidence < 0.72f)
+        return CommandUnderstandingResult.fromLanguageAndTranslation(
+            rawText = raw,
+            normalizedText = normalized,
+            languageResult = languageResult,
+            translatedCommand = translated,
+            needsCloudFallback = needsCloud,
+        )
+    }
 
     override fun translate(commandText: String): TranslatedCommand {
         val raw = commandText.trim()
@@ -652,6 +688,8 @@ class LocalNaturalLanguageCommandTranslator @Inject constructor() : CommandTrans
         val filtered = tokens.filterNot { tok ->
             tok in STOP_FILLER_WORDS ||
                 tok in SEARCH_WORDS ||
+                tok in DEVICE_WORDS ||
+                tok in setOf("e", "te", "এ", "তে") ||
                 isFuzzyMatch(tok, APPS_WORDS)
         }
         val query = extractBanglaAlias(raw) ?: resolveAppAlias(filtered.joinToString(" ").trim())
@@ -918,7 +956,7 @@ class LocalNaturalLanguageCommandTranslator @Inject constructor() : CommandTrans
         val BRIGHTNESS_WORDS = setOf("brightness", "brightnes", "britness", "bright", "brighness", "light", "alo", "ব্রাইটনেস", "আলো")
         val FLASHLIGHT_WORDS = setOf("torch", "flashlight", "flash", "torc", "টর্চ", "ফ্ল্যাশলাইট", "ফ্ল্যাশ")
         val LAMP_WORDS = setOf("light", "alo", "লাইট", "আলো")
-        val TORCH_ON_VERBS = setOf("jalao", "jalau", "jala", "jwalao", "jwalau", "jwalo", "jalo", "জ্বালাও", "জ্বালো")
+        val TORCH_ON_VERBS = setOf("jalao", "jalau", "jalai", "jala", "jwalao", "jwalau", "jwalo", "jalo", "জ্বালাও", "জ্বালো")
         val TORCH_OFF_VERBS = setOf("nibhao", "niva", "nivao", "নেভাও", "নিভাও")
         val ROTATE_WORDS = setOf("rotate", "rotation", "রোটেট", "রোটেশন")
         val SHARE_WORDS = setOf("share", "shere", "shair", "sharing", "cast", "শেয়ার", "শেয়ার")
@@ -953,8 +991,8 @@ class LocalNaturalLanguageCommandTranslator @Inject constructor() : CommandTrans
         val STOP_WORDS = setOf("stop", "end", "bondho", "off", "বন্ধ", "থামাও")
         val MUTE_WORDS = setOf("mute", "silent", "মিউট", "সাইলেন্ট")
         val UNMUTE_WORDS = setOf("unmute", "unsilent", "আনমিউট")
-        val UP_WORDS = setOf("up", "increase", "barao", "bara", "high", "বাড়াও", "বাড়াও")
-        val DOWN_WORDS = setOf("down", "decrease", "reduce", "dim", "komao", "koma", "low", "কমাও")
+        val UP_WORDS = setOf("up", "increase", "barao", "barai", "bara", "high", "বাড়াও", "বাড়াও")
+        val DOWN_WORDS = setOf("down", "decrease", "reduce", "dim", "komao", "komai", "koma", "low", "কমাও")
 
         val SMS_WORDS = setOf("sms", "message", "messages", "otp", "মেসেজ", "এসএমএস")
         val CONTACT_WORDS = setOf("contact", "contacts", "phonebook", "কন্টাক্ট", "নম্বর")
@@ -965,7 +1003,7 @@ class LocalNaturalLanguageCommandTranslator @Inject constructor() : CommandTrans
         val MIC_WORDS = setOf("mic", "microphone", "record", "মাইক", "মাইক্রোফোন", "রেকর্ড")
 
         val STOP_FILLER_WORDS = setOf(
-            "koro", "kore", "dao", "daw", "do", "please", "pls", "plz", "the", "my", "app", "karo",
+            "koro", "kore", "dao", "daw", "do", "please", "pls", "plz", "the", "my", "amar", "app", "karo",
             "ta", "ti", "er", "foner", "phoner", "bolo", "bol", "ebar", "gula", "gulo", "sob",
             "করো", "করে", "দাও", "যান", "যাও", "একটু", "ফোনে", "বলো", "গুলো", "গুলা", "সব",
         )

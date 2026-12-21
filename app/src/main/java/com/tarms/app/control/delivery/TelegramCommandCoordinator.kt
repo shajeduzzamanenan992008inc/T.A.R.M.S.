@@ -42,12 +42,16 @@ data class TelegramListenerState(
 )
 
 /**
- * Coordinates incoming Telegram commands across both transports:
- * 1. DIRECT_HTTPS polling via [TelegramBotApi.getUpdates] using encrypted [TelegramCredentialVault] credentials.
- * 2. BACKEND_PROXY commands delivered via [BackendDeliveredCommandBus] from authenticated heartbeats.
+ * Secondary command delivery coordinator supporting:
+ * 1. BACKEND_PROXY commands delivered via [BackendDeliveredCommandBus] from authenticated heartbeats.
+ * 2. Manual in-app console polling triggered explicitly by [com.tarms.app.presentation.screens.intelligence.CommandIntelligenceViewModel].
  *
- * Every natural-language command is forwarded strictly through [AndroidActionDispatcher] (never bypassing
- * the privacy-isolated AI translator or fail-closed [CommandValidator]).
+ * NOTE (Phase 5): The single authoritative automatic direct-Telegram polling path launched by
+ * [com.tarms.app.TarmsApplication] is `TelegramCommandPoller -> CommandPipeline ->
+ * HybridLanguageIdentifier + LocalNaturalLanguageCommandTranslator (CommandUnderstandingResult)`.
+ *
+ * Every natural-language command here is forwarded strictly through [AndroidActionDispatcher] (never bypassing
+ * the privacy-isolated translator or fail-closed [CommandValidator]).
  */
 @Singleton
 class TelegramCommandCoordinator @Inject constructor(

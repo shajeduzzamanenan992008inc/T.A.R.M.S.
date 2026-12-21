@@ -22,10 +22,38 @@ android {
         buildConfigField("String", "DEFAULT_BACKEND_URL", "\"\"")
     }
 
+    val releaseStoreFilePath = (findProperty("TARMS_RELEASE_STORE_FILE") as String?)
+        ?: System.getenv("TARMS_RELEASE_STORE_FILE").orEmpty()
+    val releaseStorePassword = (findProperty("TARMS_RELEASE_STORE_PASSWORD") as String?)
+        ?: System.getenv("TARMS_RELEASE_STORE_PASSWORD").orEmpty()
+    val releaseKeyAlias = (findProperty("TARMS_RELEASE_KEY_ALIAS") as String?)
+        ?: System.getenv("TARMS_RELEASE_KEY_ALIAS").orEmpty()
+    val releaseKeyPassword = (findProperty("TARMS_RELEASE_KEY_PASSWORD") as String?)
+        ?: System.getenv("TARMS_RELEASE_KEY_PASSWORD").orEmpty()
+    val hasReleaseSigning = releaseStoreFilePath.isNotBlank() &&
+        file(releaseStoreFilePath).isFile &&
+        releaseStorePassword.isNotBlank() &&
+        releaseKeyAlias.isNotBlank() &&
+        releaseKeyPassword.isNotBlank()
+
+    signingConfigs {
+        if (hasReleaseSigning) {
+            create("release") {
+                storeFile = file(releaseStoreFilePath)
+                storePassword = releaseStorePassword
+                keyAlias = releaseKeyAlias
+                keyPassword = releaseKeyPassword
+            }
+        }
+    }
+
     buildTypes {
         release {
             isMinifyEnabled = true
             isShrinkResources = true
+            if (hasReleaseSigning) {
+                signingConfig = signingConfigs.getByName("release")
+            }
             proguardFiles(
                 getDefaultProguardFile("proguard-android-optimize.txt"),
                 "proguard-rules.pro"
@@ -79,6 +107,9 @@ secrets {
     ignoreList.add("PUBLIC_BASE_URL")
     ignoreList.add("TRUST_PROXY")
     ignoreList.add("TARMS_.*")
+    ignoreList.add("TELEGRAM_BOT_TOKEN")
+    ignoreList.add("TELEGRAM_CHAT_ID")
+    ignoreList.add("TELEGRAM_ALLOWED_CHAT_IDS")
     ignoreList.add("TELEGRAM_WEBHOOK_SECRET")
     ignoreList.add("TELEGRAM_POLLING_ENABLED")
     ignoreList.add("STUN_URLS")
@@ -126,6 +157,7 @@ dependencies {
     implementation(libs.okhttp.core)
     implementation(libs.okhttp.logging)
     implementation(libs.mlkit.language.id)
+    implementation(libs.stream.webrtc.android)
 
     debugImplementation(libs.androidx.compose.ui.tooling)
     debugImplementation(libs.androidx.compose.ui.test.manifest)
@@ -139,3 +171,35 @@ dependencies {
     testImplementation(libs.androidx.compose.ui.test.junit4)
     testImplementation(libs.okhttp.mockwebserver)
 }
+
+tasks.register("verifyReleaseSigningConfig") {
+    group = "verification"
+    description = "Validates whether production release signing credentials are configured without exposing secret values."
+    doLast {
+        val storePath = (project.findProperty("TARMS_RELEASE_STORE_FILE") as String?)
+            ?: System.getenv("TARMS_RELEASE_STORE_FILE").orEmpty()
+        val storePwd = (project.findProperty("TARMS_RELEASE_STORE_PASSWORD") as String?)
+            ?: System.getenv("TARMS_RELEASE_STORE_PASSWORD").orEmpty()
+        val alias = (project.findProperty("TARMS_RELEASE_KEY_ALIAS") as String?)
+            ?: System.getenv("TARMS_RELEASE_KEY_ALIAS").orEmpty()
+        val keyPwd = (project.findProperty("TARMS_RELEASE_KEY_PASSWORD") as String?)
+            ?: System.getenv("TARMS_RELEASE_KEY_PASSWORD").orEmpty()
+        val missing = mutableListOf<String>()
+        if (storePath.isBlank() || !project.file(storePath).isFile) missing.add("TARMS_RELEASE_STORE_FILE")
+        if (storePwd.isBlank()) missing.add("TARMS_RELEASE_STORE_PASSWORD")
+        if (alias.isBlank()) missing.add("TARMS_RELEASE_KEY_ALIAS")
+        if (keyPwd.isBlank()) missing.add("TARMS_RELEASE_KEY_PASSWORD")
+        val requireSigned = (project.findProperty("requireSignedRelease") as String?)?.toBoolean() ?: false
+        if (missing.isNotEmpty()) {
+            val msg = "RELEASE_SIGNING_STATUS=UNSIGNED (missing: ${missing.joinToString(", ")})"
+            if (requireSigned) {
+                throw GradleException("$msg. Refusing to treat an unsigned release build as production-signed.")
+            } else {
+                logger.warn(msg)
+            }
+        } else {
+            logger.lifecycle("RELEASE_SIGNING_STATUS=CONFIGURED (keystore file exists; secret values withheld)")
+        }
+    }
+}
+

@@ -9,9 +9,9 @@ data class TelegramSecretCredentials(
 
 data class AppConfig(
     val backendBaseUrl: String = BuildConfig.DEFAULT_BACKEND_URL,
-    val telegramBotTokenSecret: String = BuildConfig.TELEGRAM_BOT_TOKEN,
-    val telegramChatIdSecret: String = BuildConfig.TELEGRAM_CHAT_ID,
-    val telegramAllowedChatIdsSecret: String = BuildConfig.TELEGRAM_ALLOWED_CHAT_IDS,
+    val telegramBotTokenSecret: String = "",
+    val telegramChatIdSecret: String = "",
+    val telegramAllowedChatIdsSecret: String = "",
     val pairingCodeTtlMs: Long = DEFAULT_PAIRING_CODE_TTL_MS,
     val defaultSessionTimeoutMinutes: Int = DEFAULT_SESSION_TIMEOUT_MINUTES,
     val maxAuditLogEntries: Int = MAX_AUDIT_LOG_ENTRIES,
@@ -61,9 +61,9 @@ data class AppConfig(
         }
 
         fun resolveConfiguredTelegramSecret(
-            rawToken: String = BuildConfig.TELEGRAM_BOT_TOKEN,
-            rawChatId: String = BuildConfig.TELEGRAM_CHAT_ID,
-            rawAllowedChatIds: String = BuildConfig.TELEGRAM_ALLOWED_CHAT_IDS,
+            rawToken: String = "",
+            rawChatId: String = "",
+            rawAllowedChatIds: String = "",
         ): TelegramSecretCredentials? {
             val token = sanitizeSecretValue(rawToken) ?: return null
             val chatId = sanitizeSecretValue(rawChatId)

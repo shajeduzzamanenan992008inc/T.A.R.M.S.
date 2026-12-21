@@ -14,6 +14,9 @@ import javax.inject.Singleton
 
 data class ScreenShareState(
     val isSharing: Boolean = false,
+    val isLiveVideoStreaming: Boolean = false,
+    val webrtcPeerState: String = "IDLE",
+    val turnConfigured: Boolean = false,
     val sessionId: String? = null,
     val startedAtEpochMs: Long? = null,
     val statusText: String = "Guided screen share is off.",
@@ -138,10 +141,34 @@ class AndroidScreenShareController @Inject constructor(
         )
     }
 
+    internal fun updateWebRtcStatus(
+        peerState: String,
+        isLiveVideoStreaming: Boolean,
+        turnConfigured: Boolean,
+        error: String? = null,
+    ) {
+        val current = mutableState.value
+        if (!current.isSharing && !current.isPendingStart && error == null) return
+        mutableState.value = current.copy(
+            isLiveVideoStreaming = isLiveVideoStreaming,
+            webrtcPeerState = peerState,
+            turnConfigured = turnConfigured,
+            lastError = error ?: current.lastError,
+            statusText = when {
+                isLiveVideoStreaming -> "Live WebRTC screen share streaming (encrypted peer-to-peer, zero disk capture)."
+                peerState == "RECONNECTING" -> "Screen share reconnecting (ICE restart in progress)…"
+                peerState == "NEGOTIATING" -> "Negotiating WebRTC SDP/ICE with authenticated viewer…"
+                peerState == "FAILED" -> error ?: "WebRTC peer connection failed."
+                else -> current.statusText
+            },
+        )
+    }
+
     internal fun markStopped(reason: String) {
         mutableState.value = ScreenShareState(
             isSharing = false,
-            isPendingStart = false,
+            isLiveVideoStreaming = false,
+            webrtcPeerState = "CLOSED",
             sessionId = null,
             startedAtEpochMs = null,
             statusText = reason,

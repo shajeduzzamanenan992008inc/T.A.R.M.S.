@@ -118,5 +118,11 @@ interface AdvancedManagementRepository {
     suspend fun createWebRtcOffer(sessionId: String, consentGranted: Boolean, offerSdp: String): AppResult<WebRtcSignalingState>
     suspend fun pollWebRtcSession(webrtcId: String): AppResult<WebRtcSignalingState>
     suspend fun postIceCandidate(webrtcId: String, candidateSdp: String): AppResult<Unit>
+    suspend fun postIceCandidate(
+        webrtcId: String,
+        candidateSdp: String,
+        sdpMid: String = "0",
+        sdpMLineIndex: Int = 0,
+    ): AppResult<Unit> = postIceCandidate(webrtcId, candidateSdp)
     suspend fun closeWebRtcSession(webrtcId: String, reason: String): AppResult<Unit>
 }

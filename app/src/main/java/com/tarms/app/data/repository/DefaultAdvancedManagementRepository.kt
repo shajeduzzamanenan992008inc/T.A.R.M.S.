@@ -754,6 +754,16 @@ class DefaultAdvancedManagementRepository @Inject constructor(
             backendApi.createWebRtcOffer("$baseUrl/v1/webrtc/sessions/offer", WebRtcOfferRequestDto(sessionId, consentGranted, offerSdp), auth)
         },
         mapper = { dto ->
+            val mappedCandidates = dto.iceCandidates.map {
+                WebRtcIceCandidateRecord(
+                    candidateId = it.candidateId,
+                    senderRole = it.senderRole,
+                    sdpMid = it.candidate.sdpMid,
+                    sdpMLineIndex = it.candidate.sdpMLineIndex,
+                    candidate = it.candidate.candidate,
+                    createdAtEpochMs = it.createdAtEpochMs,
+                )
+            }
             WebRtcSignalingState(
                 webrtcId = dto.webrtcSession.webrtcId,
                 sessionId = dto.webrtcSession.sessionId,
@@ -762,7 +772,8 @@ class DefaultAdvancedManagementRepository @Inject constructor(
                 iceServers = dto.iceConfig?.iceServers?.map { WebRtcIceServerConfig(it.urls, it.username, it.credential) } ?: emptyList(),
                 offerSdp = dto.webrtcSession.offerSdp,
                 answerSdp = dto.webrtcSession.answerSdp,
-                iceCandidateCount = dto.iceCandidates.size,
+                iceCandidateCount = mappedCandidates.size,
+                iceCandidates = mappedCandidates,
                 expiresAtEpochMs = dto.webrtcSession.expiresAtEpochMs,
                 closedReason = dto.webrtcSession.closedReason,
             )
@@ -772,25 +783,52 @@ class DefaultAdvancedManagementRepository @Inject constructor(
     override suspend fun pollWebRtcSession(webrtcId: String): AppResult<WebRtcSignalingState> = executeAuthCall(
         block = { baseUrl, auth -> backendApi.getWebRtcSession("$baseUrl/v1/webrtc/sessions/$webrtcId", auth) },
         mapper = { dto ->
+            val mappedCandidates = dto.iceCandidates.map {
+                WebRtcIceCandidateRecord(
+                    candidateId = it.candidateId,
+                    senderRole = it.senderRole,
+                    sdpMid = it.candidate.sdpMid,
+                    sdpMLineIndex = it.candidate.sdpMLineIndex,
+                    candidate = it.candidate.candidate,
+                    createdAtEpochMs = it.createdAtEpochMs,
+                )
+            }
             WebRtcSignalingState(
                 webrtcId = dto.webrtcSession.webrtcId,
                 sessionId = dto.webrtcSession.sessionId,
                 state = dto.webrtcSession.state,
                 turnConfigured = dto.webrtcSession.turnConfigured,
+                iceServers = dto.iceConfig?.iceServers?.map { WebRtcIceServerConfig(it.urls, it.username, it.credential) } ?: emptyList(),
                 offerSdp = dto.webrtcSession.offerSdp,
                 answerSdp = dto.webrtcSession.answerSdp,
-                iceCandidateCount = dto.iceCandidates.size,
+                iceCandidateCount = mappedCandidates.size,
+                iceCandidates = mappedCandidates,
                 expiresAtEpochMs = dto.webrtcSession.expiresAtEpochMs,
                 closedReason = dto.webrtcSession.closedReason,
             )
         },
     )
 
-    override suspend fun postIceCandidate(webrtcId: String, candidateSdp: String): AppResult<Unit> = executeAuthCall(
+    override suspend fun postIceCandidate(webrtcId: String, candidateSdp: String): AppResult<Unit> =
+        postIceCandidate(webrtcId, candidateSdp, "0", 0)
+
+    override suspend fun postIceCandidate(
+        webrtcId: String,
+        candidateSdp: String,
+        sdpMid: String,
+        sdpMLineIndex: Int,
+    ): AppResult<Unit> = executeAuthCall(
         block = { baseUrl, auth ->
             backendApi.postWebRtcIceCandidate(
                 "$baseUrl/v1/webrtc/sessions/$webrtcId/ice",
-                WebRtcIceCandidateRequestDto("DEVICE", WebRtcIceCandidatePayloadDto(candidate = candidateSdp)),
+                WebRtcIceCandidateRequestDto(
+                    senderRole = "DEVICE",
+                    candidate = WebRtcIceCandidatePayloadDto(
+                        sdpMid = sdpMid,
+                        sdpMLineIndex = sdpMLineIndex,
+                        candidate = candidateSdp,
+                    ),
+                ),
                 auth,
             )
         },

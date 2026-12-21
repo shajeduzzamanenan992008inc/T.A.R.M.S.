@@ -143,10 +143,11 @@ class CommandPipeline @Inject constructor(
             return rejectedRecord
         }
 
-        // 3. HYBRID LANGUAGE DETECTION + OFFLINE TRANSLATION + CONTEXT + OPTIONAL CLOUD FALLBACK
+        // 3. UNIFIED HYBRID LANGUAGE DETECTION + TRANSLATION + CONTEXT + OPTIONAL CLOUD FALLBACK
         transition(CommandStatus.TRANSLATING)
         val lidResult = languageIdentifier.identify(command.text)
-        val offlineTranslated = translator.translate(command.text)
+        val understanding = translator.translateWithLanguage(command.text, lidResult)
+        val offlineTranslated = understanding.translatedCommand
 
         val contextResolved = if (shouldTryContextFollowUp(offlineTranslated)) {
             contextTracker.resolveFollowUp(command.text, offlineTranslated)
@@ -157,14 +158,15 @@ class CommandPipeline @Inject constructor(
 
         var translationSource = when {
             contextResolved != null -> "offline-context-v4"
-            else -> "offline-hybrid-v4"
+            understanding.parserSource.isBlank() || understanding.parserSource == "local-deterministic-v3" -> "offline-hybrid-v4"
+            else -> understanding.parserSource
         }
 
-        val translated = if (shouldInvokeCloudFallback(localCandidate)) {
+        val translated = if (shouldInvokeCloudFallback(localCandidate, understanding.needsCloudFallback)) {
             val cloudResult = cloudProvider.interpret(
                 CloudCommandRequest(
                     commandText = command.text,
-                    detectedLanguageTag = lidResult.languageTag,
+                    detectedLanguageTag = understanding.languageTag,
                 ),
             )
             when (cloudResult) {
@@ -173,7 +175,6 @@ class CommandPipeline @Inject constructor(
                     cloudResult.command.toTranslatedCommand(engine = translationSource)
                 }
                 else -> {
-                    // Preserve honest offline fallback without failing or fabricating success.
                     if (cloudResult !is CloudProviderResult.Disabled) {
                         translationSource = "offline-fallback-after-cloud-${cloudResult::class.simpleName}"
                     }
@@ -203,7 +204,7 @@ class CommandPipeline @Inject constructor(
                     resultMessage = securityValidator.redactSecrets(validation.reason),
                     statusHistory = statusHistory.toList(),
                     timestampEpochMs = timeProvider.nowEpochMs(),
-                    languageTag = lidResult.languageTag,
+                    languageTag = understanding.languageTag,
                     translationSource = translationSource,
                     requiresConfirmation = translated.requiresConfirmation,
                 )
@@ -222,7 +223,7 @@ class CommandPipeline @Inject constructor(
                     resultMessage = securityValidator.redactSecrets(validation.reason),
                     statusHistory = statusHistory.toList(),
                     timestampEpochMs = timeProvider.nowEpochMs(),
-                    languageTag = lidResult.languageTag,
+                    languageTag = understanding.languageTag,
                     translationSource = translationSource,
                     requiresConfirmation = translated.requiresConfirmation,
                 )
@@ -288,7 +289,7 @@ class CommandPipeline @Inject constructor(
                     statusHistory = statusHistory.toList(),
                     timestampEpochMs = timeProvider.nowEpochMs(),
                     outcomeCode = outcome.outcomeCode,
-                    languageTag = lidResult.languageTag,
+                    languageTag = understanding.languageTag,
                     translationSource = translationSource,
                     requiresConfirmation = translated.requiresConfirmation || outcome.requiresUserInteraction,
                 )
@@ -307,7 +308,7 @@ class CommandPipeline @Inject constructor(
                     resultMessage = "Command cancelled.",
                     statusHistory = statusHistory.toList(),
                     timestampEpochMs = timeProvider.nowEpochMs(),
-                    languageTag = lidResult.languageTag,
+                    languageTag = understanding.languageTag,
                     translationSource = translationSource,
                 )
             }
@@ -337,14 +338,18 @@ class CommandPipeline @Inject constructor(
         else -> false
     }
 
-    private fun shouldInvokeCloudFallback(localCandidate: TranslatedCommand): Boolean {
+    private fun shouldInvokeCloudFallback(
+        localCandidate: TranslatedCommand,
+        lidNeedsCloudFallback: Boolean,
+    ): Boolean {
         if (!cloudProvider.isEnabled) return false
         return when (localCandidate.action) {
             is CommandAction.Prohibited,
             is CommandAction.Ambiguous,
             -> false
             is CommandAction.Unknown -> true
-            else -> localCandidate.confidence < CloudIntelligenceConfig.DEFAULT_MIN_OFFLINE_CONFIDENCE
+            else -> localCandidate.confidence < CloudIntelligenceConfig.DEFAULT_MIN_OFFLINE_CONFIDENCE ||
+                (lidNeedsCloudFallback && localCandidate.confidence < 0.72f)
         }
     }
 

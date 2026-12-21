@@ -548,6 +548,7 @@ data class WebRtcIceCandidateItemDto(
     val candidateId: String = "",
     val webrtcId: String = "",
     val senderRole: String = "",
+    val candidate: WebRtcIceCandidatePayloadDto = WebRtcIceCandidatePayloadDto(),
     val createdAtEpochMs: Long = 0L,
 )
 

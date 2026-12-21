@@ -17,6 +17,7 @@ import com.tarms.app.control.controllers.FileManagementController
 import com.tarms.app.control.controllers.ScreenSessionController
 import com.tarms.app.control.controllers.SystemSettingsController
 import com.tarms.app.intelligence.AiCommandTranslator
+import com.tarms.app.intelligence.HybridLexicalSemanticScorer
 import com.tarms.app.intelligence.OnDeviceAiCommandTranslator
 import com.tarms.app.intelligence.cloud.CloudCommandIntelligenceProvider
 import com.tarms.app.intelligence.cloud.CloudIntelligenceConfig
@@ -61,6 +62,8 @@ import com.tarms.app.networking.api.TarmsBackendApi
 import com.tarms.app.networking.api.TelegramBotApi
 import com.tarms.app.networking.interceptor.HttpsEnforcementInterceptor
 import com.tarms.app.networking.interceptor.RedactingHttpLogger
+import com.tarms.app.networking.webrtc.AndroidWebRtcMediaBackend
+import com.tarms.app.networking.webrtc.WebRtcMediaBackend
 import com.tarms.app.security.identity.AndroidKeyStoreDeviceIdentityManager
 import com.tarms.app.security.identity.DeviceIdentityManager
 import com.tarms.app.security.pairing.PairingCodeGenerator
@@ -104,7 +107,8 @@ object NetworkAndConfigModule {
 
     @Provides
     @Singleton
-    fun provideAiCommandTranslator(): AiCommandTranslator = OnDeviceAiCommandTranslator()
+    fun provideAiCommandTranslator(): AiCommandTranslator =
+        OnDeviceAiCommandTranslator(HybridLexicalSemanticScorer())
 
     @Provides
     @Singleton
@@ -364,4 +368,10 @@ abstract class BindingsModule {
     abstract fun bindCloudCommandIntelligenceProvider(
         impl: OkHttpCloudIntelligenceProvider,
     ): CloudCommandIntelligenceProvider
+
+    @Binds
+    @Singleton
+    abstract fun bindWebRtcMediaBackend(
+        impl: AndroidWebRtcMediaBackend,
+    ): WebRtcMediaBackend
 }

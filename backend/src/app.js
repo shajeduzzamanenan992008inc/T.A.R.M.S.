@@ -21,6 +21,7 @@ import { TelegramGatewayService } from './telegramGateway.js';
 import { AutomationEngine } from './automationEngine.js';
 import { CommandCenterService } from './commandCenter.js';
 import { createAdvancedRoutes } from './advancedRoutes.js';
+import { renderWebRtcViewerHtml } from './webrtcViewer.js';
 
 const ALLOWED_SCOPES = new Set(['DIAGNOSTICS_READ_ONLY', 'SESSION_STATUS_SYNC', 'GUIDED_SCREEN_SHARE']);
 const VALID_UNINSTALL_OUTCOMES = new Set([
@@ -160,6 +161,20 @@ export function createTarmsBackendApp({
         serverTimeEpochMs: nowMs,
         telegramBridgeReady: gateway.isBridgeConfigured(),
       });
+    }
+
+    if (method === 'GET' && pathname === '/viewer') {
+      const html = renderWebRtcViewerHtml();
+      res.writeHead(200, {
+        'Content-Type': 'text/html; charset=utf-8',
+        'Cache-Control': 'no-store',
+        'X-Content-Type-Options': 'nosniff',
+        'X-Frame-Options': 'DENY',
+        'Referrer-Policy': 'no-referrer',
+        'Content-Security-Policy': "default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; connect-src 'self'; media-src 'self' blob:; frame-ancestors 'none';",
+      });
+      res.end(html);
+      return;
     }
 
     if (method === 'GET' && pathname === '/v1/ready') {

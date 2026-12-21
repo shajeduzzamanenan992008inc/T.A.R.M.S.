@@ -186,15 +186,40 @@ data class WebRtcIceServerConfig(
     val credential: String = "",
 )
 
+enum class WebRtcPeerConnectionState {
+    IDLE,
+    INITIALIZING,
+    CAPTURING,
+    NEGOTIATING,
+    CONNECTED,
+    RECONNECTING,
+    FAILED,
+    CLOSED,
+}
+
+data class WebRtcIceCandidateRecord(
+    val candidateId: String,
+    val senderRole: String,
+    val sdpMid: String = "0",
+    val sdpMLineIndex: Int = 0,
+    val candidate: String,
+    val createdAtEpochMs: Long = 0L,
+)
+
 data class WebRtcSignalingState(
     val webrtcId: String = "",
     val sessionId: String = "",
     val state: String = "IDLE",
+    val peerState: WebRtcPeerConnectionState = WebRtcPeerConnectionState.IDLE,
+    val isLiveVideoStreaming: Boolean = false,
     val turnConfigured: Boolean = false,
     val iceServers: List<WebRtcIceServerConfig> = emptyList(),
     val offerSdp: String = "",
     val answerSdp: String = "",
     val iceCandidateCount: Int = 0,
+    val iceCandidates: List<WebRtcIceCandidateRecord> = emptyList(),
     val expiresAtEpochMs: Long = 0L,
     val closedReason: String = "",
+    val lastError: String? = null,
 )
+

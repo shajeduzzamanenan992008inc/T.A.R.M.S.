@@ -9,28 +9,45 @@ import android.app.Service
 import android.content.Context
 import android.content.Intent
 import android.content.pm.ServiceInfo
-import android.media.projection.MediaProjection
-import android.media.projection.MediaProjectionManager
 import android.os.Build
-import android.os.Handler
 import android.os.IBinder
-import android.os.Looper
 import androidx.core.app.NotificationCompat
 import androidx.core.app.ServiceCompat
 import androidx.core.content.IntentCompat
 import com.tarms.app.R
+import com.tarms.app.networking.webrtc.WebRtcSignalingClient
 import com.tarms.app.presentation.MainActivity
 import dagger.hilt.android.AndroidEntryPoint
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.launch
 import javax.inject.Inject
 
+/**
+ * Foreground service (`foregroundServiceType="mediaProjection"`) owning the single-use
+ * Android `MediaProjection` consent token and coordinating live WebRTC screen sharing.
+ *
+ * Android 14+ correctness note:
+ * The consent [Intent] is passed **once** to [WebRtcSignalingClient.startLiveSession] →
+ * `ScreenCapturerAndroid` (which creates the real `VirtualDisplay` and registers a
+ * `MediaProjection.Callback`). We intentionally do NOT call `getMediaProjection()` twice.
+ */
 @AndroidEntryPoint
 class ScreenShareForegroundService : Service() {
 
     @Inject
     lateinit var controller: AndroidScreenShareController
 
-    private var mediaProjection: MediaProjection? = null
-    private var projectionCallback: MediaProjection.Callback? = null
+    @Inject
+    lateinit var webRtcSignalingClient: WebRtcSignalingClient
+
+    private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private var stateObserverJob: Job? = null
+    private var sessionActive = false
 
     override fun onBind(intent: Intent?): IBinder? = null
 
@@ -39,7 +56,7 @@ class ScreenShareForegroundService : Service() {
             ACTION_STOP_SCREEN_SHARE -> {
                 val reason = intent.getStringExtra(EXTRA_STOP_REASON)
                     ?: "Guided screen share stopped by device owner."
-                stopProjectionAndSelf(reason)
+                stopSessionAndSelf(reason)
                 return START_NOT_STICKY
             }
             ACTION_START_SCREEN_SHARE -> {
@@ -65,7 +82,7 @@ class ScreenShareForegroundService : Service() {
                     stopSelf()
                     return START_NOT_STICKY
                 }
-                startProjection(resultCode, data, sessionId)
+                startLiveWebRtcSession(data, sessionId)
                 return START_NOT_STICKY
             }
             else -> {
@@ -75,54 +92,57 @@ class ScreenShareForegroundService : Service() {
         }
     }
 
-    private fun startProjection(resultCode: Int, data: Intent, sessionId: String) {
-        try {
-            val manager = getSystemService(Context.MEDIA_PROJECTION_SERVICE) as? MediaProjectionManager
-            if (manager == null) {
-                controller.markFailed("MediaProjection service is unavailable on this device.")
-                stopForegroundAndSelf()
-                return
+    private fun startLiveWebRtcSession(data: Intent, sessionId: String) {
+        sessionActive = true
+        controller.markStarted(sessionId)
+        observeWebRtcState()
+
+        serviceScope.launch {
+            val result = webRtcSignalingClient.startLiveSession(
+                sessionId = sessionId,
+                consentGranted = true,
+                projectionData = data,
+            )
+            if (result is com.tarms.app.core.common.AppResult.Failure) {
+                controller.updateWebRtcStatus(
+                    peerState = "FAILED",
+                    isLiveVideoStreaming = false,
+                    turnConfigured = false,
+                    error = result.message,
+                )
             }
-            val projection = manager.getMediaProjection(resultCode, data)
-            if (projection == null) {
-                controller.markFailed("System did not issue a MediaProjection session.")
-                stopForegroundAndSelf()
-                return
-            }
-            val callback = object : MediaProjection.Callback() {
-                override fun onStop() {
-                    controller.markStopped("Screen share stopped by Android system.")
-                    cleanupProjectionOnly()
+        }
+    }
+
+    private fun observeWebRtcState() {
+        stateObserverJob?.cancel()
+        stateObserverJob = serviceScope.launch {
+            webRtcSignalingClient.state.collectLatest { rtc ->
+                if (!sessionActive) return@collectLatest
+                controller.updateWebRtcStatus(
+                    peerState = rtc.peerState.name,
+                    isLiveVideoStreaming = rtc.isLiveVideoStreaming,
+                    turnConfigured = rtc.turnConfigured,
+                    error = rtc.lastError,
+                )
+                if (rtc.state == "CLOSED" && rtc.closedReason.isNotBlank()) {
+                    sessionActive = false
+                    controller.markStopped(rtc.closedReason)
                     stopForegroundAndSelf()
                 }
             }
-            projection.registerCallback(callback, Handler(Looper.getMainLooper()))
-            mediaProjection = projection
-            projectionCallback = callback
-            controller.markStarted(sessionId)
-        } catch (e: Exception) {
-            controller.markFailed(e.message ?: "Unable to start MediaProjection.")
-            stopForegroundAndSelf()
         }
     }
 
-    private fun stopProjectionAndSelf(reason: String) {
-        cleanupProjectionOnly()
+    private fun stopSessionAndSelf(reason: String) {
+        sessionActive = false
+        stateObserverJob?.cancel()
+        stateObserverJob = null
+        serviceScope.launch {
+            runCatching { webRtcSignalingClient.stopSignalingSession(reason) }
+        }
         controller.markStopped(reason)
         stopForegroundAndSelf()
-    }
-
-    private fun cleanupProjectionOnly() {
-        val proj = mediaProjection
-        val cb = projectionCallback
-        mediaProjection = null
-        projectionCallback = null
-        if (proj != null) {
-            runCatching {
-                if (cb != null) proj.unregisterCallback(cb)
-            }
-            runCatching { proj.stop() }
-        }
     }
 
     private fun stopForegroundAndSelf() {
@@ -131,11 +151,19 @@ class ScreenShareForegroundService : Service() {
     }
 
     override fun onDestroy() {
-        val hadActiveProjection = mediaProjection != null
-        cleanupProjectionOnly()
-        if (hadActiveProjection || controller.state.value.isSharing || controller.state.value.isPendingStart) {
+        val wasActive = sessionActive
+        sessionActive = false
+        stateObserverJob?.cancel()
+        stateObserverJob = null
+        if (wasActive || controller.state.value.isSharing || controller.state.value.isPendingStart) {
+            runCatching {
+                kotlinx.coroutines.runBlocking {
+                    webRtcSignalingClient.stopSignalingSession("Screen share service terminated.")
+                }
+            }
             controller.markStopped("Guided screen share ended.")
         }
+        serviceScope.cancel()
         super.onDestroy()
     }
 
