@@ -53,7 +53,7 @@ jobs:
           build-mode: none
     steps:
     - name: Checkout repository
-      uses: actions/checkout@v4
+      uses: actions/checkout@v7
 
     - name: Set up JDK 21 for Android CodeQL build
       if: matrix.language == 'java-kotlin'
