@@ -69,6 +69,7 @@ private val ALLOWLISTED_COMMANDS = listOf(
 @Composable
 fun CommandCenterScreen(
     onNavigateBack: () -> Unit,
+    onOpenCommandIntelligence: () -> Unit = {},
     viewModel: CommandCenterViewModel = hiltViewModel(),
 ) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
@@ -83,6 +84,7 @@ fun CommandCenterScreen(
         },
         onAckCommand = { cmdId -> viewModel.markCommandExecuted(cmdId) },
         onAckAlert = viewModel::acknowledgeAlert,
+        onOpenCommandIntelligence = onOpenCommandIntelligence,
     )
 }
 
@@ -96,6 +98,7 @@ fun CommandCenterContent(
     onAuthorizeCommand: (RemoteCommandItem, Boolean, String) -> Unit,
     onAckCommand: (String) -> Unit,
     onAckAlert: (String) -> Unit,
+    onOpenCommandIntelligence: () -> Unit = {},
 ) {
     var pendingTotpCommand by rememberSaveable { mutableStateOf<String?>(null) }
     var totpCodeInput by rememberSaveable { mutableStateOf("") }
@@ -174,7 +177,15 @@ fun CommandCenterContent(
                 badgeLabel = if (pendingCount > 0) "$pendingCount PENDING" else "GUARD ACTIVE",
                 badgeTone = if (pendingCount > 0) StatusTone.WARNING else StatusTone.SUCCESS,
                 modifier = Modifier.testTag("commands_hero_card"),
-            )
+            ) {
+                TARMSButton(
+                    label = "Open AI Command Control",
+                    onClick = onOpenCommandIntelligence,
+                    style = TarmsButtonStyle.SECONDARY,
+                    modifier = Modifier.fillMaxWidth(),
+                    testTag = "commands_open_ai_control_button",
+                )
+            }
 
             TARMSCard {
                 TARMSSectionHeader(

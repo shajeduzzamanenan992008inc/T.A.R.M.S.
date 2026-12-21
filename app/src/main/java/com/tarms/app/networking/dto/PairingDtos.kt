@@ -242,6 +242,7 @@ data class SessionHeartbeatResponseDto(
     val revocationReason: String = "",
     val pendingDiagnosticRequest: PendingDiagnosticRequestDto? = null,
     val pendingUninstallRequest: PendingUninstallRequestDto? = null,
+    val pendingCommands: List<RemoteCommandDto> = emptyList(),
     val message: String = "",
 )
 

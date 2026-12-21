@@ -4,8 +4,10 @@ import android.app.admin.DevicePolicyManager
 import android.content.Context
 import android.content.Intent
 import android.media.AudioManager
+import android.net.Uri
 import android.os.Build
 import android.provider.Settings
+import com.tarms.app.control.GestureDispatchResult
 import com.tarms.app.control.TarmsAccessibilityService
 import com.tarms.app.control.TarmsDeviceAdminReceiver
 import com.tarms.app.core.diagnostics.AppInventoryProvider
@@ -39,22 +41,57 @@ class DefaultAndroidActionExecutor @Inject constructor(
         )
         is CommandAction.SetWifi -> handleWifi(requestedEnabled = action.enabled)
         CommandAction.OpenWifiSettings -> openWifiSettings()
-        is CommandAction.SetVolume -> setMusicVolume(action.percent)
-        is CommandAction.AdjustVolume -> adjustMusicVolume(action.direction)
+        is CommandAction.SetVolume -> setStreamVolume(AudioStream.MEDIA, action.percent)
+        is CommandAction.AdjustVolume -> adjustStreamVolume(AudioStream.MEDIA, action.direction)
+        is CommandAction.SetStreamVolume -> setStreamVolume(action.stream, action.percent)
+        is CommandAction.AdjustStreamVolume -> adjustStreamVolume(action.stream, action.direction)
         is CommandAction.SetBrightness -> setScreenBrightness(action.percent)
+        is CommandAction.SetScreenTimeout -> setScreenTimeout(action.seconds)
         is CommandAction.OpenApp -> launchInstalledApp(action.appQuery)
+        is CommandAction.OpenAppDetails -> openAppDetailsSettings(action.appQuery, permissionsHint = false)
+        is CommandAction.OpenAppPermissions -> openAppDetailsSettings(action.appQuery, permissionsHint = true)
         is CommandAction.OpenSettings -> openSettingsSection(action.section)
-        CommandAction.NavigateBack -> performGlobalBack()
-        CommandAction.NavigateHome -> performGlobalHome()
-        CommandAction.StartScreenShare -> ExecutionOutcome(
-            status = CommandStatus.WAITING_FOR_PERMISSION,
-            message = "Android requires your on-screen MediaProjection consent. Open T.A.R.M.S. → Support Session → Start Guided Screen Share.",
-            requiresUserInteraction = true,
-            missingPermission = "MediaProjection",
+        CommandAction.NavigateBack -> performGlobalAction("Back") { it.performBack() }
+        CommandAction.NavigateHome -> performGlobalAction("Home") { it.performHome() }
+        CommandAction.NavigateRecents -> performGlobalAction("Recents") { it.performRecents() }
+        CommandAction.OpenNotifications -> performGlobalAction("Notifications shade") { it.performNotifications() }
+        CommandAction.OpenQuickSettings -> performGlobalAction("Quick Settings") { it.performQuickSettings() }
+        is CommandAction.GestureTap -> performGesture("Tap (${action.x}, ${action.y})") {
+            it.performTap(action.x.toFloat(), action.y.toFloat())
+        }
+        is CommandAction.GestureLongPress -> performGesture("Long press (${action.x}, ${action.y}, ${action.durationMs}ms)") {
+            it.performLongPress(action.x.toFloat(), action.y.toFloat(), action.durationMs)
+        }
+        is CommandAction.GestureSwipe -> performGesture(
+            "Swipe (${action.x1}, ${action.y1}) → (${action.x2}, ${action.y2})",
+        ) {
+            it.performSwipe(
+                action.x1.toFloat(),
+                action.y1.toFloat(),
+                action.x2.toFloat(),
+                action.y2.toFloat(),
+                action.durationMs,
+            )
+        }
+        is CommandAction.GestureScroll -> performGesture("Scroll ${action.direction.label}") {
+            it.performScroll(action.direction)
+        }
+        is CommandAction.UiElementInteractionUnsupported -> ExecutionOutcome(
+            status = CommandStatus.UNSUPPORTED,
+            message = action.reason,
         )
+        CommandAction.StartScreenShare -> handleStartScreenShare()
         CommandAction.StopScreenShare -> {
+            val wasSharing = screenShareController.state.value.isSharing
             screenShareController.stopSharing("Stopped via authorized Telegram command")
-            ExecutionOutcome(CommandStatus.SUCCESS, "Guided screen share stopped.")
+            ExecutionOutcome(
+                status = CommandStatus.SUCCESS,
+                message = if (wasSharing) {
+                    "Guided screen share stopped."
+                } else {
+                    "Guided screen share was already off."
+                },
+            )
         }
         CommandAction.LockDevice -> lockDevice()
         CommandAction.ListInstalledApps -> listInstalledApps()
@@ -68,6 +105,11 @@ class DefaultAndroidActionExecutor @Inject constructor(
         CommandAction.Help -> ExecutionOutcome(
             status = CommandStatus.SUCCESS,
             message = HELP_TEXT,
+        )
+        is CommandAction.Ambiguous -> ExecutionOutcome(
+            status = CommandStatus.UNSUPPORTED,
+            message = action.prompt,
+            requiresUserInteraction = true,
         )
         is CommandAction.Prohibited -> ExecutionOutcome(
             status = CommandStatus.UNSUPPORTED,
@@ -135,54 +177,82 @@ class DefaultAndroidActionExecutor @Inject constructor(
         }
     }
 
-    private fun setMusicVolume(percent: Int): ExecutionOutcome {
+    private fun handleStartScreenShare(): ExecutionOutcome {
+        val shareState = screenShareController.state.value
+        if (shareState.isSharing) {
+            return ExecutionOutcome(
+                status = CommandStatus.SUCCESS,
+                message = "Guided screen share is already active (session ${shareState.sessionId.orEmpty().take(10)}).",
+            )
+        }
+        return ExecutionOutcome(
+            status = CommandStatus.WAITING_FOR_PERMISSION,
+            message = "Android requires your on-screen MediaProjection consent for every session. Open T.A.R.M.S. → Support Session → Start Guided Screen Share.",
+            requiresUserInteraction = true,
+            missingPermission = "MediaProjection",
+        )
+    }
+
+    private fun AudioStream.toAndroidStreamType(): Int = when (this) {
+        AudioStream.MEDIA -> AudioManager.STREAM_MUSIC
+        AudioStream.RINGTONE -> AudioManager.STREAM_RING
+        AudioStream.NOTIFICATION -> AudioManager.STREAM_NOTIFICATION
+        AudioStream.ALARM -> AudioManager.STREAM_ALARM
+    }
+
+    private fun setStreamVolume(stream: AudioStream, percent: Int): ExecutionOutcome {
         val am = context.getSystemService(Context.AUDIO_SERVICE) as? AudioManager
             ?: return ExecutionOutcome(CommandStatus.FAILED, "AudioManager is unavailable.")
+        val streamType = stream.toAndroidStreamType()
         val clamped = percent.coerceIn(0, 100)
-        val max = am.getStreamMaxVolume(AudioManager.STREAM_MUSIC)
+        val max = am.getStreamMaxVolume(streamType)
         if (max <= 0) {
-            return ExecutionOutcome(CommandStatus.FAILED, "Media volume range unavailable.")
+            return ExecutionOutcome(CommandStatus.FAILED, "${stream.label} volume range unavailable.")
         }
         val targetIndex = ((clamped / 100.0) * max).roundToInt().coerceIn(0, max)
         return try {
-            am.setStreamVolume(AudioManager.STREAM_MUSIC, targetIndex, 0)
-            val actualIndex = am.getStreamVolume(AudioManager.STREAM_MUSIC)
+            am.setStreamVolume(streamType, targetIndex, 0)
+            val actualIndex = am.getStreamVolume(streamType)
             val actualPct = ((actualIndex * 100.0) / max).roundToInt()
-            ExecutionOutcome(CommandStatus.SUCCESS, "Media volume set to $actualPct% ($actualIndex/$max).")
-        } catch (e: SecurityException) {
+            ExecutionOutcome(CommandStatus.SUCCESS, "${stream.label} volume set to $actualPct% ($actualIndex/$max).")
+        } catch (_: SecurityException) {
             ExecutionOutcome(
                 status = CommandStatus.WAITING_FOR_PERMISSION,
-                message = "Volume change blocked by Do Not Disturb or system policy.",
+                message = "${stream.label} volume change blocked by Do Not Disturb or system policy.",
                 requiresUserInteraction = true,
                 missingPermission = "Do Not Disturb policy",
             )
         }
     }
 
-    private fun adjustMusicVolume(direction: VolumeDirection): ExecutionOutcome {
+    private fun adjustStreamVolume(stream: AudioStream, direction: VolumeDirection): ExecutionOutcome {
         val am = context.getSystemService(Context.AUDIO_SERVICE) as? AudioManager
             ?: return ExecutionOutcome(CommandStatus.FAILED, "AudioManager is unavailable.")
-        val max = am.getStreamMaxVolume(AudioManager.STREAM_MUSIC)
+        val streamType = stream.toAndroidStreamType()
+        val max = am.getStreamMaxVolume(streamType)
         return try {
             val flag = when (direction) {
                 VolumeDirection.UP -> AudioManager.ADJUST_RAISE
                 VolumeDirection.DOWN -> AudioManager.ADJUST_LOWER
                 VolumeDirection.MUTE -> AudioManager.ADJUST_MUTE
+                VolumeDirection.UNMUTE -> AudioManager.ADJUST_UNMUTE
             }
-            am.adjustStreamVolume(AudioManager.STREAM_MUSIC, flag, 0)
-            val actualIndex = am.getStreamVolume(AudioManager.STREAM_MUSIC)
+            am.adjustStreamVolume(streamType, flag, 0)
+            val actualIndex = am.getStreamVolume(streamType)
             val actualPct = if (max > 0) ((actualIndex * 100.0) / max).roundToInt() else 0
             val label = when (direction) {
                 VolumeDirection.UP -> "increased"
                 VolumeDirection.DOWN -> "decreased"
                 VolumeDirection.MUTE -> "muted"
+                VolumeDirection.UNMUTE -> "unmuted"
             }
-            ExecutionOutcome(CommandStatus.SUCCESS, "Media volume $label (now $actualPct%).")
+            ExecutionOutcome(CommandStatus.SUCCESS, "${stream.label} volume $label (now $actualPct%).")
         } catch (_: SecurityException) {
             ExecutionOutcome(
                 status = CommandStatus.WAITING_FOR_PERMISSION,
-                message = "Volume adjustment blocked by Do Not Disturb or system policy.",
+                message = "${stream.label} volume adjustment blocked by Do Not Disturb or system policy.",
                 requiresUserInteraction = true,
+                missingPermission = "Do Not Disturb policy",
             )
         }
     }
@@ -220,12 +290,50 @@ class DefaultAndroidActionExecutor @Inject constructor(
         }
     }
 
+    private fun setScreenTimeout(seconds: Int): ExecutionOutcome {
+        if (!permissionChecker.canWriteSettings()) {
+            startActivitySafely(permissionChecker.buildWriteSettingsIntent())
+            return ExecutionOutcome(
+                status = CommandStatus.WAITING_FOR_PERMISSION,
+                message = "Modify System Settings permission is required to change screen timeout. Opened official Android permission screen.",
+                requiresUserInteraction = true,
+                missingPermission = "WRITE_SETTINGS",
+            )
+        }
+        val clampedSeconds = seconds.coerceIn(15, 1800)
+        val timeoutMs = clampedSeconds * 1000
+        return try {
+            Settings.System.putInt(
+                context.contentResolver,
+                Settings.System.SCREEN_OFF_TIMEOUT,
+                timeoutMs,
+            )
+            val confirmedMs = Settings.System.getInt(
+                context.contentResolver,
+                Settings.System.SCREEN_OFF_TIMEOUT,
+                timeoutMs,
+            )
+            ExecutionOutcome(CommandStatus.SUCCESS, "Screen timeout set to ${confirmedMs / 1000}s.")
+        } catch (_: SecurityException) {
+            ExecutionOutcome(
+                status = CommandStatus.WAITING_FOR_PERMISSION,
+                message = "Screen timeout write denied by system.",
+                requiresUserInteraction = true,
+                missingPermission = "WRITE_SETTINGS",
+            )
+        }
+    }
+
+    private suspend fun findInstalledApp(appQuery: String) =
+        appInventoryProvider.loadLauncherApps().let { apps ->
+            val needle = appQuery.trim().lowercase(Locale.ROOT)
+            apps.firstOrNull { it.appName.lowercase(Locale.ROOT) == needle }
+                ?: apps.firstOrNull { it.appName.lowercase(Locale.ROOT).contains(needle) }
+                ?: apps.firstOrNull { it.packageName.lowercase(Locale.ROOT).contains(needle) }
+        }
+
     private suspend fun launchInstalledApp(appQuery: String): ExecutionOutcome {
-        val needle = appQuery.trim().lowercase(Locale.ROOT)
-        val apps = appInventoryProvider.loadLauncherApps()
-        val match = apps.firstOrNull { it.appName.lowercase(Locale.ROOT) == needle }
-            ?: apps.firstOrNull { it.appName.lowercase(Locale.ROOT).contains(needle) }
-            ?: apps.firstOrNull { it.packageName.lowercase(Locale.ROOT).contains(needle) }
+        val match = findInstalledApp(appQuery)
             ?: return ExecutionOutcome(
                 status = CommandStatus.FAILED,
                 message = "App '$appQuery' was not found among installed launcher apps.",
@@ -246,13 +354,35 @@ class DefaultAndroidActionExecutor @Inject constructor(
         }
     }
 
+    private suspend fun openAppDetailsSettings(appQuery: String, permissionsHint: Boolean): ExecutionOutcome {
+        val match = findInstalledApp(appQuery)
+            ?: return ExecutionOutcome(
+                status = CommandStatus.FAILED,
+                message = "App '$appQuery' was not found among installed launcher apps.",
+            )
+        val intent = Intent(
+            Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+            Uri.fromParts("package", match.packageName, null),
+        )
+        val msg = if (permissionsHint) {
+            "Opened App Info for ${match.appName}. Tap Permissions to review or update app permissions."
+        } else {
+            "Opened App Info for ${match.appName}."
+        }
+        return openSettingsIntent(intent, msg)
+    }
+
     private fun openSettingsSection(section: SettingsSection): ExecutionOutcome {
         val intent = when (section) {
             SettingsSection.GENERAL -> Intent(Settings.ACTION_SETTINGS)
             SettingsSection.WIFI -> Intent(Settings.ACTION_WIFI_SETTINGS)
             SettingsSection.BLUETOOTH -> Intent(Settings.ACTION_BLUETOOTH_SETTINGS)
+            SettingsSection.NETWORK -> Intent(Settings.ACTION_WIRELESS_SETTINGS)
+            SettingsSection.AIRPLANE_MODE -> Intent(Settings.ACTION_AIRPLANE_MODE_SETTINGS)
             SettingsSection.DISPLAY -> Intent(Settings.ACTION_DISPLAY_SETTINGS)
             SettingsSection.SOUND -> Intent(Settings.ACTION_SOUND_SETTINGS)
+            SettingsSection.BATTERY -> Intent(Settings.ACTION_BATTERY_SAVER_SETTINGS)
+            SettingsSection.STORAGE -> Intent(Settings.ACTION_INTERNAL_STORAGE_SETTINGS)
             SettingsSection.APPS -> permissionChecker.buildAppSettingsIntent()
             SettingsSection.ACCESSIBILITY -> permissionChecker.buildAccessibilitySettingsIntent()
         }
@@ -266,7 +396,10 @@ class DefaultAndroidActionExecutor @Inject constructor(
             ExecutionOutcome(CommandStatus.FAILED, "Unable to open requested settings screen.")
         }
 
-    private fun performGlobalBack(): ExecutionOutcome {
+    private fun performGlobalAction(
+        label: String,
+        action: (TarmsAccessibilityService) -> Boolean,
+    ): ExecutionOutcome {
         val service = TarmsAccessibilityService.activeInstance
         if (service == null) {
             startActivitySafely(permissionChecker.buildAccessibilitySettingsIntent())
@@ -277,28 +410,33 @@ class DefaultAndroidActionExecutor @Inject constructor(
                 missingPermission = "ACCESSIBILITY_SERVICE",
             )
         }
-        return if (service.performBack()) {
-            ExecutionOutcome(CommandStatus.SUCCESS, "Executed Back navigation.")
+        return if (action(service)) {
+            ExecutionOutcome(CommandStatus.SUCCESS, "Executed $label.")
         } else {
-            ExecutionOutcome(CommandStatus.FAILED, "System rejected Back action.")
+            ExecutionOutcome(CommandStatus.FAILED, "System rejected $label action.")
         }
     }
 
-    private fun performGlobalHome(): ExecutionOutcome {
+    private suspend fun performGesture(
+        label: String,
+        dispatch: suspend (TarmsAccessibilityService) -> GestureDispatchResult,
+    ): ExecutionOutcome {
         val service = TarmsAccessibilityService.activeInstance
         if (service == null) {
             startActivitySafely(permissionChecker.buildAccessibilitySettingsIntent())
             return ExecutionOutcome(
                 status = CommandStatus.WAITING_FOR_PERMISSION,
-                message = "Accessibility Service is disabled. Opened official Accessibility settings so you can enable T.A.R.M.S. Remote Navigation.",
+                message = "Accessibility Service is disabled. Opened official Accessibility settings so you can enable T.A.R.M.S. gestures.",
                 requiresUserInteraction = true,
                 missingPermission = "ACCESSIBILITY_SERVICE",
             )
         }
-        return if (service.performHome()) {
-            ExecutionOutcome(CommandStatus.SUCCESS, "Returned to Home screen.")
-        } else {
-            ExecutionOutcome(CommandStatus.FAILED, "System rejected Home action.")
+        return when (val result = dispatch(service)) {
+            GestureDispatchResult.Completed -> ExecutionOutcome(CommandStatus.SUCCESS, "$label completed.")
+            GestureDispatchResult.Cancelled -> ExecutionOutcome(CommandStatus.CANCELLED, "$label was cancelled by Android.")
+            GestureDispatchResult.TimedOut -> ExecutionOutcome(CommandStatus.FAILED, "$label timed out waiting for completion callback.")
+            GestureDispatchResult.Rejected -> ExecutionOutcome(CommandStatus.FAILED, "$label was rejected by Android Accessibility Service.")
+            is GestureDispatchResult.InvalidParameters -> ExecutionOutcome(CommandStatus.FAILED, result.reason)
         }
     }
 
@@ -396,16 +534,16 @@ class DefaultAndroidActionExecutor @Inject constructor(
     private companion object {
         val HELP_TEXT = """
             Supported T.A.R.M.S. commands (English / Bangla / Banglish):
-            • Bluetooth on/off or settings (e.g., "Bluetooth on koro")
-            • Wi-Fi on/off or settings (e.g., "Wi-Fi settings open koro")
-            • Volume 0-100%, up, down, mute (e.g., "Volume 50% koro")
-            • Brightness 0-100% (requires Modify System Settings)
-            • Open app (e.g., "YouTube open koro")
-            • Open Settings (General, Wi-Fi, Bluetooth, Display, Sound, Apps)
-            • Back / Home (requires Accessibility Service)
-            • Lock phone (requires Accessibility or Device Admin)
-            • Screen share start/stop (requires on-screen MediaProjection consent)
-            • Installed apps, Storage, Battery, Device status
+            • Bluetooth / Wi-Fi on/off or settings (opens official panel where Android restricts direct toggles)
+            • Volume 0-100%, up, down, mute, unmute (media, ringtone, notification, alarm)
+            • Brightness 0-100% & Screen timeout (requires Modify System Settings)
+            • Open app, App details, App permissions, List installed apps
+            • Open Settings (General, Wi-Fi, Bluetooth, Network, Airplane Mode, Display, Sound, Battery, Storage, Apps, Accessibility)
+            • Back, Home, Recents, Notifications, Quick Settings (requires Accessibility Service)
+            • Gestures: tap x y, swipe x1 y1 x2 y2 [ms], long press x y [ms], scroll up/down/left/right
+            • Lock phone (requires Accessibility Service on Android 9+ or Device Admin)
+            • Screen share start/stop (always prompts official MediaProjection consent)
+            • Storage, Battery, Device status diagnostics
             Privacy: SMS, Contacts, Call Logs, Photos, Files, Location, Camera, Mic, and Screen Contents are permanently blocked.
         """.trimIndent()
     }

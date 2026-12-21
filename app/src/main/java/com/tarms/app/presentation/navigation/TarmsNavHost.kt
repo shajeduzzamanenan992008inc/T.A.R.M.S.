@@ -72,6 +72,7 @@ import com.tarms.app.presentation.screens.connection.ConnectionStatusScreen
 import com.tarms.app.presentation.screens.dashboard.DashboardScreen
 import com.tarms.app.presentation.screens.deviceinfo.DeviceInfoScreen
 import com.tarms.app.presentation.screens.fleet.FleetDashboardScreen
+import com.tarms.app.presentation.screens.intelligence.CommandIntelligenceScreen
 import com.tarms.app.presentation.screens.logs.AuditLogsScreen
 import com.tarms.app.presentation.screens.networkdiag.NetworkDiagnosticsScreen
 import com.tarms.app.presentation.screens.onboarding.OnboardingScreen
@@ -411,6 +412,7 @@ fun TarmsNavHost(
                                 composable<TarmsRoute.CommandCenter> {
                                     CommandCenterScreen(
                                         onNavigateBack = { navController.popBackStack() },
+                                        onOpenCommandIntelligence = { navController.navigate(TarmsRoute.CommandIntelligence) },
                                     )
                                 }
 
@@ -428,6 +430,12 @@ fun TarmsNavHost(
 
                                 composable<TarmsRoute.AlertPreferences> {
                                     AlertPreferencesScreen(
+                                        onNavigateBack = { navController.popBackStack() },
+                                    )
+                                }
+
+                                composable<TarmsRoute.CommandIntelligence> {
+                                    CommandIntelligenceScreen(
                                         onNavigateBack = { navController.popBackStack() },
                                     )
                                 }

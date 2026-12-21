@@ -149,15 +149,20 @@ class CommandTranslatorAndPipelineTest {
             receivedAtEpochMs = fakeClock.now,
         )
 
-        val first = pipeline.process(cmd, "987654321", isTelegramConnected = true) { chat, reply ->
-            sentReplies += chat to reply
-        }
+        val first = pipeline.process(
+            command = cmd,
+            authorizedChatId = "987654321",
+            isTelegramConnected = true,
+            responseSender = { chat, reply ->
+                sentReplies += chat to reply
+            },
+        )
         assertEquals(CommandStatus.SUCCESS, first.status)
         assertEquals(
             listOf(
                 CommandStatus.RECEIVED,
-                CommandStatus.TRANSLATING,
                 CommandStatus.VALIDATING,
+                CommandStatus.TRANSLATING,
                 CommandStatus.EXECUTING,
                 CommandStatus.SUCCESS,
             ),
@@ -171,17 +176,27 @@ class CommandTranslatorAndPipelineTest {
         assertFalse(translatorInputs.any { it.contains("PRIVATE_RESULT_MARKER") })
 
         // Duplicate by commandId is CANCELLED without re-executing or replying.
-        val dupId = pipeline.process(cmd.copy(telegramUpdateId = 101L), "987654321", true) { chat, reply ->
-            sentReplies += chat to reply
-        }
+        val dupId = pipeline.process(
+            command = cmd.copy(telegramUpdateId = 101L),
+            authorizedChatId = "987654321",
+            isTelegramConnected = true,
+            responseSender = { chat, reply ->
+                sentReplies += chat to reply
+            },
+        )
         assertEquals(CommandStatus.CANCELLED, dupId.status)
         assertEquals(1, executedCount)
         assertEquals(1, sentReplies.size)
 
         // Duplicate by telegramUpdateId is CANCELLED without re-executing or replying.
-        val dupUpdate = pipeline.process(cmd.copy(commandId = "tg-100-2"), "987654321", true) { chat, reply ->
-            sentReplies += chat to reply
-        }
+        val dupUpdate = pipeline.process(
+            command = cmd.copy(commandId = "tg-100-2"),
+            authorizedChatId = "987654321",
+            isTelegramConnected = true,
+            responseSender = { chat, reply ->
+                sentReplies += chat to reply
+            },
+        )
         assertEquals(CommandStatus.CANCELLED, dupUpdate.status)
         assertEquals(1, executedCount)
         assertEquals(1, sentReplies.size)
@@ -205,26 +220,143 @@ class CommandTranslatorAndPipelineTest {
             timeProvider = fakeClock,
         )
 
-        val unauth = pipeline.process(
+        // Verify unauthorized sender never reaches the translator and produces no reply.
+        val translatorCalls = mutableListOf<String>()
+        val spyingTranslator = object : CommandTranslator {
+            override fun translate(commandText: String): TranslatedCommand {
+                translatorCalls += commandText
+                return translator.translate(commandText)
+            }
+        }
+        val unauthPipeline = CommandPipeline(
+            translator = spyingTranslator,
+            validator = CommandValidator(securityValidator),
+            executor = fakeExecutor,
+            securityValidator = securityValidator,
+            timeProvider = fakeClock,
+        )
+
+        val unauth = unauthPipeline.process(
             command = IncomingTelegramCommand("c-unauth", 50L, "111222", "Volume 50%", fakeClock.now),
             authorizedChatId = "999888",
             isTelegramConnected = true,
             responseSender = { _, msg -> replies += msg },
         )
         assertEquals(CommandStatus.CANCELLED, unauth.status)
+        assertEquals("UNAUTHORIZED", unauth.actionName)
+        assertTrue("Unauthorized sender must NEVER invoke translator", translatorCalls.isEmpty())
         assertFalse(executed)
         assertTrue(replies.isEmpty())
 
         val fakeToken = "123456789:ABCDEFGHIJKLMNOPQRSTUVWXYZabcdef12"
-        val secretRecord = pipeline.process(
+        val secretRecord = unauthPipeline.process(
             command = IncomingTelegramCommand("c-secret", 51L, "999888", "Volume 50% $fakeToken", fakeClock.now),
             authorizedChatId = "999888",
             isTelegramConnected = true,
             responseSender = { _, msg -> replies += msg },
         )
         assertEquals(CommandStatus.UNSUPPORTED, secretRecord.status)
+        assertEquals("PROHIBITED", secretRecord.actionName)
+        assertTrue("Secret-containing message must NEVER invoke translator", translatorCalls.isEmpty())
         assertFalse(executed)
         assertFalse(secretRecord.sanitizedCommandText.contains(fakeToken))
         assertTrue(replies.none { it.contains(fakeToken) })
+    }
+
+    @Test
+    fun `translates gestures, stream volumes, unmute, timeout, app details, global actions, and ambiguous prompts`() {
+        assertEquals(CommandAction.GestureTap(540, 960), translator.translate("tap 540 960").action)
+        assertEquals(CommandAction.GestureTap(540, 960), translator.translate("ট্যাপ ৫৪০ ৯৬০").action)
+        assertEquals(
+            CommandAction.GestureSwipe(100, 1500, 100, 300, 450L),
+            translator.translate("swipe 100 1500 100 300 450ms").action,
+        )
+        assertEquals(
+            CommandAction.GestureLongPress(400, 700, 800L),
+            translator.translate("long press 400 700 800ms").action,
+        )
+        assertEquals(CommandAction.GestureScroll(ScrollDirection.DOWN), translator.translate("scroll down").action)
+        assertEquals(CommandAction.GestureScroll(ScrollDirection.UP), translator.translate("উপরে স্ক্রল করো").action)
+        assertEquals(CommandAction.GestureScroll(ScrollDirection.LEFT), translator.translate("swipe left").action)
+
+        assertEquals(CommandAction.NavigateRecents, translator.translate("recents").action)
+        assertEquals(CommandAction.OpenNotifications, translator.translate("open notifications shade").action)
+        assertEquals(CommandAction.OpenQuickSettings, translator.translate("quick settings").action)
+
+        assertEquals(
+            CommandAction.SetStreamVolume(AudioStream.RINGTONE, 40),
+            translator.translate("ringtone volume 40%").action,
+        )
+        assertEquals(
+            CommandAction.SetStreamVolume(AudioStream.ALARM, 90),
+            translator.translate("alarm volume 90%").action,
+        )
+        assertEquals(
+            CommandAction.AdjustStreamVolume(AudioStream.NOTIFICATION, VolumeDirection.MUTE),
+            translator.translate("notification mute").action,
+        )
+        assertEquals(CommandAction.AdjustVolume(VolumeDirection.UNMUTE), translator.translate("unmute").action)
+
+        assertEquals(CommandAction.SetScreenTimeout(60), translator.translate("screen timeout 60s").action)
+        assertEquals(CommandAction.SetScreenTimeout(120), translator.translate("screen timeout 2 minutes").action)
+
+        assertEquals(CommandAction.OpenSettings(SettingsSection.NETWORK), translator.translate("network settings").action)
+        assertEquals(CommandAction.OpenSettings(SettingsSection.AIRPLANE_MODE), translator.translate("airplane mode").action)
+        assertEquals(CommandAction.OpenAppDetails("youtube"), translator.translate("app details youtube").action)
+        assertEquals(CommandAction.OpenAppPermissions("youtube"), translator.translate("youtube app permissions").action)
+
+        assertTrue(translator.translate("bluetooth").action is CommandAction.Ambiguous)
+        assertTrue(translator.translate("bluetooth on off").action is CommandAction.Ambiguous)
+        assertTrue(translator.translate("tap 500").action is CommandAction.Ambiguous)
+        assertTrue(translator.translate("turn on").action is CommandAction.Ambiguous)
+        assertTrue(translator.translate("type text hello world").action is CommandAction.UiElementInteractionUnsupported)
+        assertEquals(CommandAction.SetBluetooth(true), translator.translate("/cmd bluetooth on koro").action)
+    }
+
+    @Test
+    fun `validator rejects invalid gesture bounds and timeout values`() {
+        assertTrue(validator.validateAction(TranslatedCommand(CommandAction.GestureTap(-5, 100), 1f)) is CommandValidationResult.Invalid)
+        assertTrue(validator.validateAction(TranslatedCommand(CommandAction.GestureTap(500, 99999), 1f)) is CommandValidationResult.Invalid)
+        assertTrue(validator.validateAction(TranslatedCommand(CommandAction.GestureLongPress(100, 200, 50L), 1f)) is CommandValidationResult.Invalid)
+        assertTrue(validator.validateAction(TranslatedCommand(CommandAction.GestureSwipe(0, 0, 100, 100, 9000L), 1f)) is CommandValidationResult.Invalid)
+        assertTrue(validator.validateAction(TranslatedCommand(CommandAction.SetScreenTimeout(5), 1f)) is CommandValidationResult.Invalid)
+        assertTrue(validator.validateAction(TranslatedCommand(CommandAction.SetScreenTimeout(5000), 1f)) is CommandValidationResult.Invalid)
+    }
+
+    @Test
+    fun `translator class has zero Android context, diagnostics, or personal data dependencies`() {
+        val clazz = LocalNaturalLanguageCommandTranslator::class.java
+        assertTrue(
+            "Translator constructor must take zero parameters",
+            clazz.declaredConstructors.all { it.parameterCount == 0 },
+        )
+        val forbiddenFragments = listOf(
+            "android.content.Context",
+            "ContentResolver",
+            "AudioManager",
+            "AccessibilityService",
+            "DeviceDiagnosticsProvider",
+            "AppInventoryProvider",
+            "TelegramCredentialVault",
+            "Sms",
+            "Contact",
+            "Location",
+            "Clipboard",
+            "Notification",
+            "Battery",
+            "Storage",
+        )
+        val fieldTypes = clazz.declaredFields.map { it.type.name }
+        for (typeName in fieldTypes) {
+            for (forbidden in forbiddenFragments) {
+                assertFalse(
+                    "Translator field type '$typeName' must not reference '$forbidden'",
+                    typeName.contains(forbidden, ignoreCase = true),
+                )
+            }
+        }
+        val translateMethod = CommandTranslator::class.java.getMethod("translate", String::class.java)
+        assertEquals(1, translateMethod.parameterCount)
+        assertEquals(String::class.java, translateMethod.parameterTypes.single())
     }
 }

@@ -15,6 +15,7 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
 import androidx.compose.animation.scaleOut
+import androidx.compose.animation.slideInVertically
 
 /**
  * Unified T.A.R.M.S. motion and 5-second transition specification engine.
@@ -169,10 +170,16 @@ object TARMSAnimationEngine {
         } else {
             fadeIn(
                 animationSpec = SplashRevealAlphaSpec,
-                initialAlpha = 0.15f,
+                initialAlpha = 0f,
             ) + scaleIn(
                 animationSpec = SplashRevealScaleSpec,
-                initialScale = 0.90f,
+                initialScale = 0.88f,
+            ) + slideInVertically(
+                animationSpec = tween(
+                    durationMillis = SPLASH_REVEAL_MS,
+                    easing = FastOutSlowInEasing,
+                ),
+                initialOffsetY = { it / 18 },
             )
         }
 
@@ -180,13 +187,23 @@ object TARMSAnimationEngine {
         if (reducedMotion) {
             ExitTransition.None
         } else {
-            fadeOut(tween(STARTUP_EXIT_MS)) +
-                scaleOut(tween(STARTUP_EXIT_MS), targetScale = 1.03f)
+            fadeOut(tween(STARTUP_EXIT_MS, easing = FastOutSlowInEasing)) +
+                scaleOut(tween(STARTUP_EXIT_MS, easing = FastOutSlowInEasing), targetScale = 1.05f)
         }
 
     fun shutdownEnterTransition(reducedMotion: Boolean): EnterTransition =
-        if (reducedMotion) EnterTransition.None else fadeIn(tween(STATE_TRANSITION_MS))
+        if (reducedMotion) {
+            EnterTransition.None
+        } else {
+            fadeIn(tween(STATE_TRANSITION_MS, easing = FastOutSlowInEasing)) +
+                scaleIn(tween(STATE_TRANSITION_MS, easing = FastOutSlowInEasing), initialScale = 1.04f)
+        }
 
     fun shutdownExitTransition(reducedMotion: Boolean): ExitTransition =
-        if (reducedMotion) ExitTransition.None else fadeOut(tween(STATE_TRANSITION_MS))
+        if (reducedMotion) {
+            ExitTransition.None
+        } else {
+            fadeOut(tween(STATE_TRANSITION_MS, easing = FastOutSlowInEasing)) +
+                scaleOut(tween(STATE_TRANSITION_MS, easing = FastOutSlowInEasing), targetScale = 0.96f)
+        }
 }

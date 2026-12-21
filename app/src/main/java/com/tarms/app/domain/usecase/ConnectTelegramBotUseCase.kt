@@ -32,6 +32,13 @@ class ConnectTelegramBotUseCase @Inject constructor(
             is ValidationResult.Invalid -> return AppResult.Failure(chatCheck.code, chatCheck.reason)
             ValidationResult.Valid -> Unit
         }
+        val botNumericId = token.substringBefore(':')
+        if (chatId == botNumericId) {
+            return AppResult.Failure(
+                code = "CHAT_ID_IS_BOT_ID",
+                message = "That Chat ID is the bot's own ID. Enter your personal Telegram User ID (e.g. from @userinfobot) or a group Chat ID (-100…), and tap Start in your bot chat first.",
+            )
+        }
         return telegramConnectionRepository.connect(token, chatId)
     }
 }

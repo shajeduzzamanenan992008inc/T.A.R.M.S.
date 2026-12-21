@@ -1242,5 +1242,103 @@ test('non-object JSON payloads, multi-operator callback token routing, and dupli
   }
 });
 
+test('Telegram natural-language command enqueues NL_DEVICE_COMMAND, delivers on heartbeat, and forwards device ack while blocking disallowed /shell', async () => {
+  const ctx = await startTestBackend({
+    TELEGRAM_ALLOWED_CHAT_IDS: '900111222',
+    TELEGRAM_WEBHOOK_SECRET: 'wh_nl_secret_1234',
+  });
+  try {
+    const dev = createEcdsaDevice();
+    const token = '888777666:NL_TEST_BOT_TOKEN_999888777666555444';
+    await ctx.req('POST', '/v1/telegram/connect', {
+      botToken: token,
+      chatId: '900111222',
+      clientProtocolVersion: '1',
+    });
+
+    const reg = await ctx.req('POST', '/v1/devices/register', {
+      requestId: 'reg-nl-1',
+      idempotencyKey: 'reg-nl-1',
+      deviceId: dev.deviceId,
+      deviceModel: 'Pixel 9 Pro',
+      devicePublicKeyBase64: dev.publicKeyBase64,
+    });
+    assert.equal(reg.status, 200);
+    const devBearer = `Bearer ${reg.json.deviceToken}`;
+    const ts = 1_750_000_000_000;
+    const code = 'ABCD-2345';
+
+    await ctx.req('POST', '/v1/pairing/initiate', {
+      requestId: 'init-nl-1',
+      deviceId: dev.deviceId,
+      pairingCode: code,
+      expiresAtEpochMs: ts + 300_000,
+      deviceSignatureBase64: dev.sign(`INITIATE|${dev.deviceId}|${sha256Hex(code)}|${ts + 300_000}`),
+    }, { Authorization: devBearer });
+
+    const verify = await ctx.req('POST', '/v1/pairing/verify', {
+      requestId: 'ver-nl-1',
+      deviceId: dev.deviceId,
+      pairingCode: code,
+      operatorHint: 'Enan',
+      operatorChatId: '900111222',
+      clientTimestampEpochMs: ts,
+      deviceSignatureBase64: dev.sign(`VERIFY|${dev.deviceId}|${sha256Hex(code)}|${ts}`),
+    }, { Authorization: devBearer });
+    assert.equal(verify.status, 200);
+
+    const sess = await ctx.req('POST', '/v1/sessions', {
+      requestId: 'sess-nl-1',
+      deviceId: dev.deviceId,
+      pairingSessionId: verify.json.sessionId,
+      requestedScopes: ['DIAGNOSTICS_READ_ONLY', 'SESSION_STATUS_SYNC'],
+      requestedTimeoutMinutes: 30,
+      clientTimestampEpochMs: ts,
+      deviceSignatureBase64: dev.sign(`SESSION_CREATE|${dev.deviceId}|${verify.json.sessionId}|DIAGNOSTICS_READ_ONLY,SESSION_STATUS_SYNC|${ts}`),
+    }, { Authorization: `Bearer ${verify.json.sessionToken}` });
+    assert.equal(sess.status, 200);
+    const sessBearer = `Bearer ${sess.json.sessionToken}`;
+
+    const whHeaders = { 'X-Telegram-Bot-Api-Secret-Token': 'wh_nl_secret_1234' };
+    const blocked = await ctx.req('POST', '/v1/telegram/webhook', {
+      update_id: 901,
+      message: { chat: { id: 900111222 }, text: '/shell rm -rf /' },
+    }, whHeaders);
+    assert.equal(blocked.status, 400);
+    assert.equal(blocked.json.code, 'COMMAND_NOT_ALLOWED');
+
+    const nlWh = await ctx.req('POST', '/v1/telegram/webhook', {
+      update_id: 902,
+      message: { chat: { id: 900111222 }, text: 'Volume 50% koro.' },
+    }, whHeaders);
+    assert.equal(nlWh.status, 200);
+    assert.equal(nlWh.json.command, 'NL_DEVICE_COMMAND');
+    assert.ok(nlWh.json.commandId);
+
+    const hb = await ctx.req('POST', `/v1/sessions/${verify.json.sessionId}/heartbeat`, {
+      requestId: 'hb-nl-1',
+      deviceId: dev.deviceId,
+      sessionId: verify.json.sessionId,
+      clientTimestampEpochMs: ts + 5000,
+      activeScopes: ['DIAGNOSTICS_READ_ONLY', 'SESSION_STATUS_SYNC'],
+      deviceSignatureBase64: dev.sign(`HEARTBEAT|${dev.deviceId}|${verify.json.sessionId}|${ts + 5000}`),
+    }, { Authorization: sessBearer });
+    assert.equal(hb.status, 200);
+    assert.equal(hb.json.pendingCommands.length, 1);
+    assert.equal(hb.json.pendingCommands[0].commandType, 'NL_DEVICE_COMMAND');
+    assert.equal(hb.json.pendingCommands[0].payload.rawText, 'Volume 50% koro.');
+
+    const ack = await ctx.req('POST', `/v1/commands/${nlWh.json.commandId}/ack`, {
+      status: 'COMPLETED',
+      resultSummary: '[T.A.R.M.S.] SUCCESS · SET_VOLUME\nMedia volume set to 50%.',
+    }, { Authorization: sessBearer });
+    assert.equal(ack.status, 200);
+    assert.equal(ack.json.command.status, 'COMPLETED');
+    assert.ok(ctx.telegram.sentMessages.some((m) => m.text?.includes('Media volume set to 50%')));
+  } finally {
+    await ctx.close();
+  }
+});
+
 
 

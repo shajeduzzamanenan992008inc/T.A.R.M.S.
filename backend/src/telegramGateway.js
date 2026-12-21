@@ -432,9 +432,23 @@ export class TelegramGatewayService {
       return { ok: false, httpStatus: 403, code: 'UNAUTHORIZED_OPERATOR', message: 'Operator chat is not authorized.' };
     }
 
-    const parts = String(msg.text).trim().split(/\s+/);
+    const trimmedText = String(msg.text).trim();
+    if (!trimmedText.startsWith('/')) {
+      const nlResponse = await this.enqueueNaturalLanguageCommand(trimmedText, chatId, nowMs);
+      await this.tryReply(chatId, nlResponse.replyText, nlResponse.replyMarkup || null);
+      return { ok: nlResponse.ok, httpStatus: nlResponse.httpStatus || 200, ...nlResponse };
+    }
+
+    const parts = trimmedText.split(/\s+/);
     const rawCmd = parts[0].split('@')[0].toLowerCase();
     const arg1 = parts[1] ? parts[1].trim() : '';
+
+    if (rawCmd === '/cmd' || rawCmd === '/nl') {
+      const nlBody = trimmedText.slice(parts[0].length).trim();
+      const nlResponse = await this.enqueueNaturalLanguageCommand(nlBody, chatId, nowMs);
+      await this.tryReply(chatId, nlResponse.replyText, nlResponse.replyMarkup || null);
+      return { ok: nlResponse.ok, httpStatus: nlResponse.httpStatus || 200, ...nlResponse };
+    }
 
     if (!ALLOWED_TELEGRAM_COMMANDS.has(rawCmd)) {
       this.store.recordAudit(
@@ -453,6 +467,83 @@ export class TelegramGatewayService {
     const response = await this.executeAllowlistedCommand(rawCmd, arg1, chatId, nowMs);
     await this.tryReply(chatId, response.replyText, response.replyMarkup || null);
     return { ok: response.ok, httpStatus: response.httpStatus || 200, ...response };
+  }
+
+  async enqueueNaturalLanguageCommand(rawText, chatId, nowMs) {
+    const cleanText = String(rawText || '').trim();
+    if (!cleanText || cleanText.length > 500) {
+      return {
+        ok: false,
+        httpStatus: 400,
+        code: 'INVALID_COMMAND_TEXT',
+        replyText: 'Provide a concise natural-language command (1-500 characters).',
+      };
+    }
+    if (!this.commandCenter) {
+      return {
+        ok: false,
+        httpStatus: 503,
+        code: 'COMMAND_CENTER_UNAVAILABLE',
+        replyText: 'Command center service unavailable.',
+      };
+    }
+
+    const ownedDevices = this.getDevicesForOperator(chatId);
+    const resolution = this.resolveTargetDevice('', chatId, ownedDevices, false);
+    if (resolution.error) {
+      return {
+        ok: false,
+        httpStatus: resolution.httpStatus,
+        code: resolution.code,
+        replyText: resolution.error,
+      };
+    }
+
+    const targetDevice = resolution.device;
+    const activeSession = this.findActiveSessionForDevice(targetDevice.deviceId, nowMs);
+    if (!activeSession) {
+      return {
+        ok: false,
+        httpStatus: 403,
+        code: 'NO_ACTIVE_SESSION',
+        replyText: `Device ${targetDevice.deviceId} has no active authorized support session. Start a session on the device first.`,
+      };
+    }
+
+    const enq = this.commandCenter.enqueueCommand(
+      {
+        deviceId: targetDevice.deviceId,
+        sessionId: activeSession.sessionId,
+        ownerChatId: chatId,
+        commandType: 'NL_DEVICE_COMMAND',
+        source: 'TELEGRAM',
+        payload: {
+          rawText: cleanText,
+          chatId: String(chatId),
+        },
+        autoAuthorize: true,
+      },
+      nowMs,
+    );
+    if (!enq.ok) {
+      return {
+        ok: false,
+        httpStatus: enq.status,
+        code: enq.code,
+        replyText: enq.message,
+      };
+    }
+
+    this.store.persist();
+    return {
+      ok: true,
+      httpStatus: 200,
+      command: 'NL_DEVICE_COMMAND',
+      commandId: enq.command.commandId,
+      deviceId: targetDevice.deviceId,
+      sessionId: activeSession.sessionId,
+      replyText: `Natural-language command queued for ${targetDevice.deviceModel} (${enq.command.commandId}). On-device AI will translate and validate it before execution.`,
+    };
   }
 
   async executeAllowlistedCommand(cmd, arg, chatId, nowMs) {

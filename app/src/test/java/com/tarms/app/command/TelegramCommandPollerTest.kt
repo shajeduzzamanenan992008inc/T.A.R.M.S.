@@ -109,6 +109,7 @@ class TelegramCommandPollerTest {
             commandPipeline = pipeline,
             securityValidator = securityValidator,
             timeProvider = clock,
+            json = json,
         ).apply {
             telegramApiBaseUrl = server.url("/").toString().trimEnd('/')
         }
@@ -244,5 +245,196 @@ class TelegramCommandPollerTest {
         assertFalse(result.succeeded)
         assertTrue(result.shouldStop)
         assertEquals(0, server.requestCount)
+    }
+
+    @Test
+    fun `persists offset and processed command IDs across poller restart without replaying`() = runTest {
+        seedConnected()
+        server.enqueue(
+            MockResponse().setBody(
+                """
+                {
+                  "ok": true,
+                  "result": [
+                    {
+                      "update_id": 77,
+                      "message": {
+                        "message_id": 10,
+                        "chat": { "id": 555123456, "type": "private" },
+                        "text": "Battery status",
+                        "date": 1700000000
+                      }
+                    }
+                  ]
+                }
+                """.trimIndent(),
+            ),
+        )
+        server.enqueue(
+            MockResponse().setBody("""{ "ok": true, "result": { "message_id": 11, "chat": { "id": 555123456, "type": "private" }, "text": "ok" } }"""),
+        )
+        val first = poller.pollOnce()
+        assertEquals(1, first.processedCount)
+        server.takeRequest()
+        server.takeRequest()
+
+        // Simulate full process restart: fresh validator, pipeline, and poller sharing same DataStore.
+        var restartedExecutions = 0
+        val freshClock = object : TimeProvider {
+            override fun nowEpochMs(): Long = 1_700_000_005_000L
+        }
+        val freshPipeline = CommandPipeline(
+            translator = LocalNaturalLanguageCommandTranslator(),
+            validator = CommandValidator(securityValidator),
+            executor = object : AndroidActionExecutor {
+                override suspend fun execute(action: CommandAction): ExecutionOutcome {
+                    restartedExecutions++
+                    return ExecutionOutcome(CommandStatus.SUCCESS, "should not run")
+                }
+            },
+            securityValidator = securityValidator,
+            timeProvider = freshClock,
+        )
+        val freshApi = Retrofit.Builder()
+            .baseUrl(server.url("/"))
+            .client(OkHttpClient.Builder().build())
+            .addConverterFactory(json.asConverterFactory("application/json".toMediaType()))
+            .build()
+            .create(com.tarms.app.networking.api.TelegramBotApi::class.java)
+        val restartedPoller = TelegramCommandPoller(
+            telegramBotApi = freshApi,
+            credentialVault = vault,
+            prefs = prefs,
+            commandPipeline = freshPipeline,
+            securityValidator = securityValidator,
+            timeProvider = freshClock,
+            json = json,
+        ).apply {
+            telegramApiBaseUrl = server.url("/").toString().trimEnd('/')
+        }
+
+        // Server returns the exact same update_id 77 again — restarted poller must request offset=78 AND deduplicate it!
+        server.enqueue(
+            MockResponse().setBody(
+                """
+                {
+                  "ok": true,
+                  "result": [
+                    {
+                      "update_id": 77,
+                      "message": {
+                        "message_id": 10,
+                        "chat": { "id": 555123456, "type": "private" },
+                        "text": "Battery status",
+                        "date": 1700000000
+                      }
+                    }
+                  ]
+                }
+                """.trimIndent(),
+            ),
+        )
+        val second = restartedPoller.pollOnce()
+        assertTrue(second.succeeded)
+        assertEquals(0, second.processedCount)
+        assertEquals(0, restartedExecutions)
+        val replayReq = server.takeRequest()
+        assertTrue("Restarted poller must pass persisted offset=78, got ${replayReq.path}", replayReq.path!!.contains("offset=78"))
+    }
+
+    @Test
+    fun `retries failed sendMessage reply on next poll without re-executing Android action`() = runTest {
+        seedConnected()
+        var execCount = 0
+        val countingPipeline = CommandPipeline(
+            translator = LocalNaturalLanguageCommandTranslator(),
+            validator = CommandValidator(securityValidator),
+            executor = object : AndroidActionExecutor {
+                override suspend fun execute(action: CommandAction): ExecutionOutcome {
+                    execCount++
+                    return ExecutionOutcome(CommandStatus.SUCCESS, "Battery: 91%")
+                }
+            },
+            securityValidator = securityValidator,
+            timeProvider = object : TimeProvider {
+                override fun nowEpochMs(): Long = 1_700_000_000_000L
+            },
+        )
+        val retryApi = Retrofit.Builder()
+            .baseUrl(server.url("/"))
+            .client(OkHttpClient.Builder().build())
+            .addConverterFactory(json.asConverterFactory("application/json".toMediaType()))
+            .build()
+            .create(com.tarms.app.networking.api.TelegramBotApi::class.java)
+        val retryPoller = TelegramCommandPoller(
+            telegramBotApi = retryApi,
+            credentialVault = vault,
+            prefs = prefs,
+            commandPipeline = countingPipeline,
+            securityValidator = securityValidator,
+            timeProvider = object : TimeProvider {
+                override fun nowEpochMs(): Long = 1_700_000_000_000L
+            },
+            json = json,
+        ).apply {
+            telegramApiBaseUrl = server.url("/").toString().trimEnd('/')
+        }
+
+        // First poll: getUpdates succeeds, sendMessage fails with HTTP 500 -> queued for retry.
+        server.enqueue(
+            MockResponse().setBody(
+                """
+                {
+                  "ok": true,
+                  "result": [
+                    {
+                      "update_id": 90,
+                      "message": {
+                        "message_id": 20,
+                        "chat": { "id": 555123456, "type": "private" },
+                        "text": "Battery status",
+                        "date": 1700000000
+                      }
+                    }
+                  ]
+                }
+                """.trimIndent(),
+            ),
+        )
+        server.enqueue(MockResponse().setResponseCode(500).setBody("""{ "ok": false, "description": "temporary" }"""))
+        val p1 = retryPoller.pollOnce()
+        assertTrue(p1.succeeded)
+        assertEquals(1, execCount)
+        assertEquals(1, retryPoller.status.value.pendingRepliesCount)
+        server.takeRequest()
+        server.takeRequest()
+
+        // Second poll: queued reply flushes FIRST (succeeds), getUpdates returns [] -> action NOT re-run!
+        server.enqueue(
+            MockResponse().setBody("""{ "ok": true, "result": { "message_id": 21, "chat": { "id": 555123456, "type": "private" }, "text": "ok" } }"""),
+        )
+        server.enqueue(MockResponse().setBody("""{ "ok": true, "result": [] }"""))
+        val p2 = retryPoller.pollOnce()
+        assertTrue(p2.succeeded)
+        assertEquals(1, execCount)
+        assertEquals(0, retryPoller.status.value.pendingRepliesCount)
+        val flushedReq = server.takeRequest()
+        assertTrue(flushedReq.path!!.contains("/sendMessage"))
+        assertTrue(flushedReq.body.readUtf8().contains("Battery: 91%"))
+    }
+
+    @Test
+    fun `parses HTTP 429 retry_after seconds into retryAfterMs`() = runTest {
+        seedConnected()
+        server.enqueue(
+            MockResponse()
+                .setResponseCode(429)
+                .setBody("""{ "ok": false, "error_code": 429, "description": "Too Many Requests", "parameters": { "retry_after": 12 } }"""),
+        )
+
+        val result = poller.pollOnce()
+        assertFalse(result.succeeded)
+        assertFalse(result.shouldStop)
+        assertEquals(12_000L, result.retryAfterMs)
     }
 }

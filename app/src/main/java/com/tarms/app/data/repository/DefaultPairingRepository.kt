@@ -2,6 +2,7 @@ package com.tarms.app.data.repository
 
 import android.os.Build
 import com.tarms.app.BuildConfig
+import com.tarms.app.control.delivery.BackendDeliveredCommandBus
 import com.tarms.app.core.common.AppResult
 import com.tarms.app.core.common.TimeProvider
 import com.tarms.app.core.config.AppConfig
@@ -66,7 +67,37 @@ class DefaultPairingRepository @Inject constructor(
     private val timeProvider: TimeProvider,
     private val screenShareController: ScreenShareController,
     private val authSessionEventBus: AuthSessionEventBus,
+    private val deliveredCommandBus: BackendDeliveredCommandBus,
 ) : PairingRepository {
+
+    constructor(
+        prefs: TarmsPreferencesDataSource,
+        backendApi: TarmsBackendApi,
+        backendCallHelper: BackendCallHelper,
+        deviceIdentityManager: DeviceIdentityManager,
+        deviceAuthVault: DeviceAuthVault,
+        diagnosticsProvider: DeviceDiagnosticsProvider,
+        telegramGateway: TelegramGatewayContract,
+        validator: SecurityValidator,
+        auditLogRepository: AuditLogRepository,
+        timeProvider: TimeProvider,
+        screenShareController: ScreenShareController,
+        authSessionEventBus: AuthSessionEventBus,
+    ) : this(
+        prefs = prefs,
+        backendApi = backendApi,
+        backendCallHelper = backendCallHelper,
+        deviceIdentityManager = deviceIdentityManager,
+        deviceAuthVault = deviceAuthVault,
+        diagnosticsProvider = diagnosticsProvider,
+        telegramGateway = telegramGateway,
+        validator = validator,
+        auditLogRepository = auditLogRepository,
+        timeProvider = timeProvider,
+        screenShareController = screenShareController,
+        authSessionEventBus = authSessionEventBus,
+        deliveredCommandBus = BackendDeliveredCommandBus(),
+    )
 
     private val mutex = Mutex()
 
@@ -877,6 +908,9 @@ class DefaultPairingRepository @Inject constructor(
                     endpoint = endpoint,
                     bearerToken = bearer,
                 )
+            }
+            if (body.pendingCommands.isNotEmpty()) {
+                deliveredCommandBus.publish(body.pendingCommands)
             }
             AppResult.Success(updatedSession)
         } catch (e: Exception) {

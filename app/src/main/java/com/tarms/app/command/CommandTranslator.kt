@@ -33,7 +33,12 @@ class LocalNaturalLanguageCommandTranslator @Inject constructor() : CommandTrans
             )
         }
 
-        val digitNormalized = normalizeDigits(raw).lowercase(Locale.ROOT)
+        val stripped = LEADING_COMMAND_PREFIX_REGEX.replace(raw, "").trim()
+        if (stripped.isEmpty()) {
+            return TranslatedCommand(CommandAction.Help, 1f)
+        }
+
+        val digitNormalized = normalizeDigits(stripped).lowercase(Locale.ROOT)
         val normalized = digitNormalized
             .replace(PUNCTUATION_REGEX, " ")
             .replace(WHITESPACE_REGEX, " ")
@@ -66,9 +71,17 @@ class LocalNaturalLanguageCommandTranslator @Inject constructor() : CommandTrans
         if (matchesAny(tokens, BLUETOOTH_WORDS)) {
             return when {
                 hasSettings -> TranslatedCommand(CommandAction.OpenBluetoothSettings, 0.96f)
-                hasOn && !hasOff -> TranslatedCommand(CommandAction.SetBluetooth(enabled = true), 0.96f)
-                hasOff && !hasOn -> TranslatedCommand(CommandAction.SetBluetooth(enabled = false), 0.96f)
+                hasOn && hasOff -> TranslatedCommand(
+                    CommandAction.Ambiguous("Do you want to turn Bluetooth ON, OFF, or open Bluetooth settings?"),
+                    0.45f,
+                )
+                hasOn -> TranslatedCommand(CommandAction.SetBluetooth(enabled = true), 0.96f)
+                hasOff -> TranslatedCommand(CommandAction.SetBluetooth(enabled = false), 0.96f)
                 hasOpen -> TranslatedCommand(CommandAction.OpenBluetoothSettings, 0.90f)
+                tokens.size == 1 -> TranslatedCommand(
+                    CommandAction.Ambiguous("Specify: 'Bluetooth on', 'Bluetooth off', or 'Bluetooth settings'."),
+                    0.50f,
+                )
                 else -> TranslatedCommand(CommandAction.OpenBluetoothSettings, 0.80f)
             }
         }
@@ -77,9 +90,17 @@ class LocalNaturalLanguageCommandTranslator @Inject constructor() : CommandTrans
         if (matchesAny(tokens, WIFI_WORDS, compactText = normalized.replace(" ", ""))) {
             return when {
                 hasSettings -> TranslatedCommand(CommandAction.OpenWifiSettings, 0.96f)
-                hasOn && !hasOff -> TranslatedCommand(CommandAction.SetWifi(enabled = true), 0.96f)
-                hasOff && !hasOn -> TranslatedCommand(CommandAction.SetWifi(enabled = false), 0.96f)
+                hasOn && hasOff -> TranslatedCommand(
+                    CommandAction.Ambiguous("Do you want to turn Wi-Fi ON, OFF, or open Wi-Fi settings?"),
+                    0.45f,
+                )
+                hasOn -> TranslatedCommand(CommandAction.SetWifi(enabled = true), 0.96f)
+                hasOff -> TranslatedCommand(CommandAction.SetWifi(enabled = false), 0.96f)
                 hasOpen -> TranslatedCommand(CommandAction.OpenWifiSettings, 0.90f)
+                tokens.size == 1 -> TranslatedCommand(
+                    CommandAction.Ambiguous("Specify: 'Wi-Fi on', 'Wi-Fi off', or 'Wi-Fi settings'."),
+                    0.50f,
+                )
                 else -> TranslatedCommand(CommandAction.OpenWifiSettings, 0.80f)
             }
         }
@@ -93,7 +114,23 @@ class LocalNaturalLanguageCommandTranslator @Inject constructor() : CommandTrans
             }
         }
 
-        // 6. Device lock
+        // 6. On-demand UI element reading/typing (explicitly unsupported for privacy guarantee)
+        if (isUiTextInputOrElementClick(normalized, tokens)) {
+            return TranslatedCommand(
+                CommandAction.UiElementInteractionUnsupported(
+                    "UI text reading and element-tree interaction are disabled because window content retrieval is permanently turned off for privacy. Use coordinate gestures (tap/swipe/long press/scroll) instead.",
+                ),
+                0.90f,
+            )
+        }
+
+        // 7. Accessibility gestures (swipe, long press, tap, scroll)
+        parseSwipeGesture(digitNormalized, tokens)?.let { return it }
+        parseLongPressGesture(digitNormalized, tokens)?.let { return it }
+        parseTapGesture(digitNormalized, tokens)?.let { return it }
+        parseScrollGesture(normalized, tokens)?.let { return it }
+
+        // 8. Device lock
         if (matchesAny(tokens, LOCK_WORDS) && (
                 matchesAny(tokens, DEVICE_WORDS) ||
                     matchesAny(tokens, SCREEN_WORDS) ||
@@ -103,24 +140,52 @@ class LocalNaturalLanguageCommandTranslator @Inject constructor() : CommandTrans
             return TranslatedCommand(CommandAction.LockDevice, 0.95f)
         }
 
-        // 7. Volume
-        if (matchesAny(tokens, VOLUME_WORDS)) {
+        // 9. Screen timeout (e.g., "screen timeout 60s", "screen timeout 2 minutes")
+        if (isScreenTimeoutQuery(normalized, tokens)) {
+            val seconds = parseDurationSeconds(digitNormalized)
+            return if (seconds != null) {
+                TranslatedCommand(CommandAction.SetScreenTimeout(seconds), 0.94f)
+            } else {
+                TranslatedCommand(CommandAction.Ambiguous("Specify screen timeout duration (e.g., 'screen timeout 60s' or 'screen timeout 2 minutes')."), 0.45f)
+            }
+        }
+
+        // 10. Audio / Volume (media, ringtone, notification, alarm, mute/unmute)
+        val explicitStream = detectExplicitAudioStream(tokens)
+        val hasUnmute = matchesAny(tokens, UNMUTE_WORDS)
+        val hasMute = matchesAny(tokens, MUTE_WORDS) && !hasUnmute
+        if (matchesAny(tokens, VOLUME_WORDS) || explicitStream != null || hasMute || hasUnmute) {
             return when {
-                matchesAny(tokens, MUTE_WORDS) ->
+                hasUnmute && explicitStream != null ->
+                    TranslatedCommand(CommandAction.AdjustStreamVolume(explicitStream, VolumeDirection.UNMUTE), 0.95f)
+                hasUnmute ->
+                    TranslatedCommand(CommandAction.AdjustVolume(VolumeDirection.UNMUTE), 0.95f)
+                hasMute && explicitStream != null ->
+                    TranslatedCommand(CommandAction.AdjustStreamVolume(explicitStream, VolumeDirection.MUTE), 0.95f)
+                hasMute ->
                     TranslatedCommand(CommandAction.AdjustVolume(VolumeDirection.MUTE), 0.95f)
+                number != null && explicitStream != null ->
+                    TranslatedCommand(CommandAction.SetStreamVolume(explicitStream, number), 0.96f)
                 number != null ->
                     TranslatedCommand(CommandAction.SetVolume(number), 0.96f)
+                matchesAny(tokens, UP_WORDS) && explicitStream != null ->
+                    TranslatedCommand(CommandAction.AdjustStreamVolume(explicitStream, VolumeDirection.UP), 0.90f)
                 matchesAny(tokens, UP_WORDS) ->
                     TranslatedCommand(CommandAction.AdjustVolume(VolumeDirection.UP), 0.90f)
+                matchesAny(tokens, DOWN_WORDS) && explicitStream != null ->
+                    TranslatedCommand(CommandAction.AdjustStreamVolume(explicitStream, VolumeDirection.DOWN), 0.90f)
                 matchesAny(tokens, DOWN_WORDS) ->
                     TranslatedCommand(CommandAction.AdjustVolume(VolumeDirection.DOWN), 0.90f)
                 hasSettings ->
                     TranslatedCommand(CommandAction.OpenSettings(SettingsSection.SOUND), 0.90f)
-                else -> TranslatedCommand(CommandAction.Unknown("Specify volume percentage (0-100), up, down, or mute."), 0.4f)
+                else -> TranslatedCommand(
+                    CommandAction.Unknown("Specify volume percentage (0-100), up, down, mute, or unmute."),
+                    0.4f,
+                )
             }
         }
 
-        // 8. Brightness
+        // 11. Brightness
         if (matchesAny(tokens, BRIGHTNESS_WORDS)) {
             return when {
                 number != null -> TranslatedCommand(CommandAction.SetBrightness(number), 0.96f)
@@ -129,23 +194,43 @@ class LocalNaturalLanguageCommandTranslator @Inject constructor() : CommandTrans
             }
         }
 
-        // 9. Installed apps list (check before OpenApp!)
+        // 12. Installed apps list (check before OpenApp!)
         if (isInstalledAppsQuery(normalized, tokens)) {
             return TranslatedCommand(CommandAction.ListInstalledApps, 0.95f)
         }
 
-        // 10. Storage / Battery / Diagnostics
+        // 13. App details / app permission settings (e.g., "youtube app permissions", "app details chrome")
+        parseAppSettingsAction(stripped, normalized, tokens)?.let { return it }
+
+        // 14. Storage / Battery / Diagnostics (with settings route support)
         if (matchesAny(tokens, STORAGE_WORDS)) {
-            return TranslatedCommand(CommandAction.CheckStorage, 0.95f)
+            return if (hasSettings) {
+                TranslatedCommand(CommandAction.OpenSettings(SettingsSection.STORAGE), 0.94f)
+            } else {
+                TranslatedCommand(CommandAction.CheckStorage, 0.95f)
+            }
         }
         if (matchesAny(tokens, BATTERY_WORDS)) {
-            return TranslatedCommand(CommandAction.CheckBattery, 0.95f)
+            return if (hasSettings) {
+                TranslatedCommand(CommandAction.OpenSettings(SettingsSection.BATTERY), 0.94f)
+            } else {
+                TranslatedCommand(CommandAction.CheckBattery, 0.95f)
+            }
         }
         if (matchesAny(tokens, DIAGNOSTICS_WORDS)) {
             return TranslatedCommand(CommandAction.CheckDiagnostics, 0.92f)
         }
 
-        // 11. Navigation Back & Home
+        // 15. Navigation & system shade global actions
+        if (matchesAny(tokens, RECENTS_WORDS) && tokens.size <= 4) {
+            return TranslatedCommand(CommandAction.NavigateRecents, 0.92f)
+        }
+        if (isQuickSettingsQuery(normalized, tokens)) {
+            return TranslatedCommand(CommandAction.OpenQuickSettings, 0.92f)
+        }
+        if (isNotificationShadeQuery(normalized, tokens)) {
+            return TranslatedCommand(CommandAction.OpenNotifications, 0.90f)
+        }
         if (matchesAny(tokens, BACK_WORDS) && tokens.size <= 4) {
             return TranslatedCommand(CommandAction.NavigateBack, 0.90f)
         }
@@ -153,9 +238,13 @@ class LocalNaturalLanguageCommandTranslator @Inject constructor() : CommandTrans
             return TranslatedCommand(CommandAction.NavigateHome, 0.90f)
         }
 
-        // 12. Settings sections
+        // 16. Settings sections (including network & airplane mode)
+        if (normalized.contains("airplane") || normalized.contains("flight mode") || normalized.contains("এয়ারপ্লেন")) {
+            return TranslatedCommand(CommandAction.OpenSettings(SettingsSection.AIRPLANE_MODE), 0.94f)
+        }
         if (hasSettings) {
             val section = when {
+                matchesAny(tokens, NETWORK_WORDS) -> SettingsSection.NETWORK
                 matchesAny(tokens, DISPLAY_WORDS) -> SettingsSection.DISPLAY
                 matchesAny(tokens, SOUND_WORDS) -> SettingsSection.SOUND
                 matchesAny(tokens, APPS_WORDS) -> SettingsSection.APPS
@@ -165,14 +254,22 @@ class LocalNaturalLanguageCommandTranslator @Inject constructor() : CommandTrans
             return TranslatedCommand(CommandAction.OpenSettings(section), 0.92f)
         }
 
-        // 13. File operations (honestly unsupported for privacy/Play policy)
+        // 17. File operations (honestly unsupported for privacy/Play policy)
         if (matchesAny(tokens, FILE_WORDS)) {
             return TranslatedCommand(CommandAction.FileOperationUnsupported, 0.90f)
         }
 
-        // 14. Open specific installed app (e.g. "YouTube open koro", "open Chrome", "ইউটিউব খোলো")
+        // 18. Ambiguous bare commands
+        if ((hasOn || hasOff) && tokens.size <= 2 && number == null) {
+            return TranslatedCommand(
+                CommandAction.Ambiguous("Please specify what to turn on/off (e.g., 'Bluetooth on koro' or 'Wi-Fi off koro')."),
+                0.35f,
+            )
+        }
+
+        // 19. Open specific installed app (e.g. "YouTube open koro", "open Chrome", "ইউটিউব খোলো")
         if (hasOpen || hasStart || hasOn) {
-            extractAppQuery(raw, tokens)?.let { appName ->
+            extractAppQuery(stripped, tokens)?.let { appName ->
                 return TranslatedCommand(CommandAction.OpenApp(appName), 0.88f)
             }
         }
@@ -181,6 +278,150 @@ class LocalNaturalLanguageCommandTranslator @Inject constructor() : CommandTrans
             action = CommandAction.Unknown("Command not recognized. Send /help for supported commands."),
             confidence = 0f,
         )
+    }
+
+    private fun parseTapGesture(digitNormalized: String, tokens: List<String>): TranslatedCommand? {
+        if (!matchesAny(tokens, TAP_WORDS)) return null
+        val nums = ALL_INT_REGEX.findAll(digitNormalized).mapNotNull { it.value.toIntOrNull() }.toList()
+        if (nums.size < 2) {
+            return TranslatedCommand(
+                CommandAction.Ambiguous("Specify tap coordinates, e.g., 'tap 540 960'."),
+                0.45f,
+            )
+        }
+        return TranslatedCommand(CommandAction.GestureTap(x = nums[0], y = nums[1]), 0.94f)
+    }
+
+    private fun parseLongPressGesture(digitNormalized: String, tokens: List<String>): TranslatedCommand? {
+        val isLongPress = digitNormalized.contains("long press") ||
+            digitNormalized.contains("longpress") ||
+            digitNormalized.contains("hold") ||
+            digitNormalized.contains("লং প্রেস")
+        if (!isLongPress) return null
+        val nums = ALL_INT_REGEX.findAll(digitNormalized).mapNotNull { it.value.toIntOrNull() }.toList()
+        if (nums.size < 2) {
+            return TranslatedCommand(
+                CommandAction.Ambiguous("Specify long-press coordinates, e.g., 'long press 540 960 800ms'."),
+                0.45f,
+            )
+        }
+        val durationMs = if (nums.size >= 3) nums[2].toLong() else 700L
+        return TranslatedCommand(
+            CommandAction.GestureLongPress(x = nums[0], y = nums[1], durationMs = durationMs),
+            0.94f,
+        )
+    }
+
+    private fun parseSwipeGesture(digitNormalized: String, tokens: List<String>): TranslatedCommand? {
+        if (!matchesAny(tokens, SWIPE_WORDS)) return null
+        val nums = ALL_INT_REGEX.findAll(digitNormalized).mapNotNull { it.value.toIntOrNull() }.toList()
+        if (nums.size < 4) {
+            // Support directional swipe like "swipe up/down/left/right"
+            val dir = parseDirectionToken(tokens)
+            if (dir != null) {
+                return TranslatedCommand(CommandAction.GestureScroll(dir), 0.92f)
+            }
+            return TranslatedCommand(
+                CommandAction.Ambiguous("Specify 4 swipe coordinates (x1 y1 x2 y2), e.g., 'swipe 540 1500 540 400' or a direction like 'swipe down'."),
+                0.45f,
+            )
+        }
+        val durationMs = if (nums.size >= 5) nums[4].toLong() else 350L
+        return TranslatedCommand(
+            CommandAction.GestureSwipe(
+                x1 = nums[0],
+                y1 = nums[1],
+                x2 = nums[2],
+                y2 = nums[3],
+                durationMs = durationMs,
+            ),
+            0.94f,
+        )
+    }
+
+    private fun parseScrollGesture(normalized: String, tokens: List<String>): TranslatedCommand? {
+        if (!matchesAny(tokens, SCROLL_WORDS)) return null
+        val dir = parseDirectionToken(tokens)
+            ?: if (normalized.contains("নিচে")) ScrollDirection.DOWN
+            else if (normalized.contains("উপরে")) ScrollDirection.UP
+            else return TranslatedCommand(
+                CommandAction.Ambiguous("Specify scroll direction: 'scroll up', 'scroll down', 'scroll left', or 'scroll right'."),
+                0.45f,
+            )
+        return TranslatedCommand(CommandAction.GestureScroll(dir), 0.94f)
+    }
+
+    private fun parseDirectionToken(tokens: List<String>): ScrollDirection? = when {
+        tokens.any { it in setOf("down", "niche", "নিচে") } -> ScrollDirection.DOWN
+        tokens.any { it in setOf("up", "upore", "উপরে") } -> ScrollDirection.UP
+        tokens.any { it in setOf("left", "bame", "বামে") } -> ScrollDirection.LEFT
+        tokens.any { it in setOf("right", "dane", "ডানে") } -> ScrollDirection.RIGHT
+        else -> null
+    }
+
+    private fun isUiTextInputOrElementClick(normalized: String, tokens: List<String>): Boolean =
+        normalized.contains("type text") ||
+            normalized.contains("enter text") ||
+            normalized.contains("click button") ||
+            normalized.contains("tap button") ||
+            (tokens.firstOrNull() == "type" && tokens.size >= 2)
+
+    private fun isScreenTimeoutQuery(normalized: String, tokens: List<String>): Boolean =
+        normalized.contains("screen timeout") ||
+            normalized.contains("sleep timeout") ||
+            normalized.contains("auto lock") ||
+            (matchesAny(tokens, SCREEN_WORDS) && tokens.any { it in setOf("timeout", "sleep") })
+
+    private fun parseDurationSeconds(digitNormalized: String): Int? {
+        val match = DURATION_REGEX.find(digitNormalized) ?: run {
+            return extractPercentOrNumber(digitNormalized)
+        }
+        val value = match.groupValues[1].toIntOrNull() ?: return null
+        val unit = match.groupValues[2].lowercase(Locale.ROOT)
+        return when {
+            unit.startsWith("m") -> value * 60
+            else -> value
+        }
+    }
+
+    private fun detectExplicitAudioStream(tokens: List<String>): AudioStream? = when {
+        tokens.any { it in setOf("ringtone", "ring", "ringer", "রিংটোন") } -> AudioStream.RINGTONE
+        tokens.any { it in setOf("notification", "notif", "নোটিফিকেশন") } -> AudioStream.NOTIFICATION
+        tokens.any { it in setOf("alarm", "অ্যালার্ম") } -> AudioStream.ALARM
+        tokens.any { it in setOf("media", "music", "মিডিয়া") } -> AudioStream.MEDIA
+        else -> null
+    }
+
+    private fun isQuickSettingsQuery(normalized: String, tokens: List<String>): Boolean =
+        normalized.contains("quick settings") ||
+            normalized.contains("quick panel") ||
+            (matchesAny(tokens, QUICK_WORDS) && matchesAny(tokens, SETTINGS_WORDS))
+
+    private fun isNotificationShadeQuery(normalized: String, tokens: List<String>): Boolean =
+        (normalized.contains("notification") && (normalized.contains("open") || normalized.contains("show") || normalized.contains("shade") || normalized.contains("panel"))) ||
+            normalized.contains("নোটিফিকেশন প্যানেল")
+
+    private fun parseAppSettingsAction(raw: String, normalized: String, tokens: List<String>): TranslatedCommand? {
+        val isPermissions = normalized.contains("app permission") || normalized.contains("permissions for") ||
+            (matchesAny(tokens, APPS_WORDS) && tokens.any { it in setOf("permission", "permissions") })
+        val isDetails = normalized.contains("app info") || normalized.contains("app detail") || normalized.contains("app details")
+        if (!isPermissions && !isDetails) return null
+        val filtered = tokens.filterNot { tok ->
+            tok in STOP_FILLER_WORDS ||
+                tok in setOf("permission", "permissions", "info", "detail", "details", "for", "of") ||
+                isFuzzyMatch(tok, OPEN_WORDS) ||
+                isFuzzyMatch(tok, APPS_WORDS) ||
+                isFuzzyMatch(tok, SETTINGS_WORDS)
+        }
+        val query = extractBanglaAlias(raw) ?: filtered.joinToString(" ").trim()
+        if (query.isBlank()) {
+            return TranslatedCommand(CommandAction.OpenSettings(SettingsSection.APPS), 0.90f)
+        }
+        return if (isPermissions) {
+            TranslatedCommand(CommandAction.OpenAppPermissions(query), 0.93f)
+        } else {
+            TranslatedCommand(CommandAction.OpenAppDetails(query), 0.93f)
+        }
     }
 
     private fun detectProhibitedCategory(normalized: String, tokens: List<String>): String? = when {
@@ -219,11 +460,15 @@ class LocalNaturalLanguageCommandTranslator @Inject constructor() : CommandTrans
             normalized.contains("installed app") ||
             normalized.contains("ইনস্টল করা অ্যাপ")
 
-    private fun extractAppQuery(raw: String, tokens: List<String>): String? {
-        // Check known Bangla app aliases first
+    private fun extractBanglaAlias(raw: String): String? {
         for ((bangla, english) in BANGLA_APP_ALIASES) {
             if (raw.contains(bangla)) return english
         }
+        return null
+    }
+
+    private fun extractAppQuery(raw: String, tokens: List<String>): String? {
+        extractBanglaAlias(raw)?.let { return it }
         val filtered = tokens.filterNot { tok ->
             tok in STOP_FILLER_WORDS || isFuzzyMatch(tok, OPEN_WORDS) || isFuzzyMatch(tok, ON_WORDS) || isFuzzyMatch(tok, START_WORDS)
         }
@@ -304,15 +549,20 @@ class LocalNaturalLanguageCommandTranslator @Inject constructor() : CommandTrans
     }
 
     private companion object {
+        val LEADING_COMMAND_PREFIX_REGEX = Regex("""^/(?:cmd|command)\s+""", RegexOption.IGNORE_CASE)
         val PUNCTUATION_REGEX = Regex("""[.,!?;:/\\"'()\[\]{}%_+\-]+""")
         val WHITESPACE_REGEX = Regex("""\s+""")
         val NUMBER_REGEX = Regex("""(-?\d{1,3})""")
+        val ALL_INT_REGEX = Regex("""-?\d{1,5}""")
+        val DURATION_REGEX = Regex("""(\d{1,4})\s*(s|sec|secs|second|seconds|m|min|mins|minute|minutes)\b""")
 
         val BLUETOOTH_WORDS = setOf("bluetooth", "blutooth", "blututh", "blutoot", "ব্লুটুথ", "ব্লটুথ")
         val WIFI_WORDS = setOf("wifi", "wifii", "waifi", "wi-fi", "ওয়াইফাই", "ওয়াইফাই", "ওয়াই")
+        val NETWORK_WORDS = setOf("network", "internet", "mobile", "cellular", "নেটওয়ার্ক", "ইন্টারনেট")
         val VOLUME_WORDS = setOf("volume", "volum", "sound", "audio", "awaj", "ভলিউম", "সাউন্ড", "আওয়াজ", "আওয়াজ")
         val BRIGHTNESS_WORDS = setOf("brightness", "brightnes", "britness", "bright", "brighness", "light", "alo", "ব্রাইটনেস", "আলো")
         val SETTINGS_WORDS = setOf("settings", "setting", "seting", "setings", "সেটিংস", "সেটিং")
+        val QUICK_WORDS = setOf("quick", "কুইক")
         val DISPLAY_WORDS = setOf("display", "screen", "ডিসপ্লে")
         val SOUND_WORDS = setOf("sound", "audio", "volume", "সাউন্ড")
         val ACCESSIBILITY_WORDS = setOf("accessibility", "অ্যাক্সেসিবিলিটি")
@@ -326,6 +576,10 @@ class LocalNaturalLanguageCommandTranslator @Inject constructor() : CommandTrans
         val SCREEN_WORDS = setOf("screen", "skrin", "display", "স্ক্রিন")
         val BACK_WORDS = setOf("back", "bak", "pechone", "pichone", "পেছনে", "ব্যাক")
         val HOME_WORDS = setOf("home", "hom", "হোম", "হোমে")
+        val RECENTS_WORDS = setOf("recents", "recent", "overview", "multitask", "রিসেন্ট")
+        val TAP_WORDS = setOf("tap", "click", "press", "touch", "ট্যাপ", "ক্লিক")
+        val SWIPE_WORDS = setOf("swipe", "drag", "সোয়াইপ", "সওয়াইপ")
+        val SCROLL_WORDS = setOf("scroll", "স্ক্রল")
         val FILE_WORDS = setOf("file", "files", "folder", "ফাইল", "ফোল্ডার")
 
         val ON_WORDS = setOf("on", "enable", "chalu", "calu", "start", "চালু", "অন")
@@ -334,6 +588,7 @@ class LocalNaturalLanguageCommandTranslator @Inject constructor() : CommandTrans
         val START_WORDS = setOf("start", "begin", "shuru", "suru", "শুরু")
         val STOP_WORDS = setOf("stop", "end", "bondho", "off", "বন্ধ", "থামাও")
         val MUTE_WORDS = setOf("mute", "silent", "মিউট", "সাইলেন্ট")
+        val UNMUTE_WORDS = setOf("unmute", "unsilent", "আনমিউট")
         val UP_WORDS = setOf("up", "increase", "barao", "bara", "high", "বাড়াও", "বাড়াও")
         val DOWN_WORDS = setOf("down", "decrease", "komao", "koma", "low", "কমাও")
 

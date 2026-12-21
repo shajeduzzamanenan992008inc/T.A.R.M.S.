@@ -165,6 +165,32 @@ class TarmsPreferencesDataSource internal constructor(
         )
     }
 
+    val telegramNextUpdateOffsetFlow: Flow<Long?> = dataStore.data.map { prefs ->
+        prefs[KEY_TG_NEXT_UPDATE_OFFSET]
+    }
+
+    val telegramProcessedCommandIdsFlow: Flow<List<String>> = dataStore.data.map { prefs ->
+        val raw = prefs[KEY_TG_PROCESSED_COMMAND_IDS_JSON] ?: return@map emptyList()
+        try {
+            json.decodeFromString<List<String>>(raw)
+        } catch (_: Exception) {
+            emptyList()
+        }
+    }
+
+    val telegramProcessedUpdateIdsFlow: Flow<List<Long>> = dataStore.data.map { prefs ->
+        val raw = prefs[KEY_TG_PROCESSED_UPDATE_IDS_JSON] ?: return@map emptyList()
+        try {
+            json.decodeFromString<List<Long>>(raw)
+        } catch (_: Exception) {
+            emptyList()
+        }
+    }
+
+    val telegramPendingRepliesJsonFlow: Flow<String?> = dataStore.data.map { prefs ->
+        prefs[KEY_TG_PENDING_REPLIES_JSON]
+    }
+
     suspend fun setThemePreference(preference: ThemePreference) {
         dataStore.edit { it[KEY_THEME] = preference.name }
     }
@@ -324,6 +350,57 @@ class TarmsPreferencesDataSource internal constructor(
             prefs.remove(KEY_TG_CHAT_TYPE)
             prefs.remove(KEY_TG_MODE)
             prefs.remove(KEY_TG_VERIFIED_AT)
+            prefs.remove(KEY_TG_NEXT_UPDATE_OFFSET)
+            prefs.remove(KEY_TG_PENDING_REPLIES_JSON)
+        }
+    }
+
+    suspend fun saveTelegramNextUpdateOffset(offset: Long) {
+        dataStore.edit { prefs ->
+            val current = prefs[KEY_TG_NEXT_UPDATE_OFFSET]
+            if (current == null || offset > current) {
+                prefs[KEY_TG_NEXT_UPDATE_OFFSET] = offset
+            }
+        }
+    }
+
+    suspend fun recordTelegramProcessedCommand(
+        commandId: String,
+        updateId: Long?,
+        maxEntries: Int = 512,
+    ) {
+        dataStore.edit { prefs ->
+            val currentCmds = prefs[KEY_TG_PROCESSED_COMMAND_IDS_JSON]?.let {
+                try {
+                    json.decodeFromString<List<String>>(it)
+                } catch (_: Exception) {
+                    emptyList()
+                }
+            } ?: emptyList()
+            val updatedCmds = (listOf(commandId) + currentCmds.filterNot { it == commandId }).take(maxEntries)
+            prefs[KEY_TG_PROCESSED_COMMAND_IDS_JSON] = json.encodeToString(updatedCmds)
+
+            if (updateId != null) {
+                val currentUpdates = prefs[KEY_TG_PROCESSED_UPDATE_IDS_JSON]?.let {
+                    try {
+                        json.decodeFromString<List<Long>>(it)
+                    } catch (_: Exception) {
+                        emptyList()
+                    }
+                } ?: emptyList()
+                val updatedUpdates = (listOf(updateId) + currentUpdates.filterNot { it == updateId }).take(maxEntries)
+                prefs[KEY_TG_PROCESSED_UPDATE_IDS_JSON] = json.encodeToString(updatedUpdates)
+            }
+        }
+    }
+
+    suspend fun saveTelegramPendingRepliesJson(serialized: String?) {
+        dataStore.edit { prefs ->
+            if (serialized.isNullOrBlank()) {
+                prefs.remove(KEY_TG_PENDING_REPLIES_JSON)
+            } else {
+                prefs[KEY_TG_PENDING_REPLIES_JSON] = serialized
+            }
         }
     }
 
@@ -356,6 +433,10 @@ class TarmsPreferencesDataSource internal constructor(
         val KEY_TG_CHAT_TYPE = stringPreferencesKey("tg_chat_type")
         val KEY_TG_MODE = stringPreferencesKey("tg_mode")
         val KEY_TG_VERIFIED_AT = longPreferencesKey("tg_verified_at")
+        val KEY_TG_NEXT_UPDATE_OFFSET = longPreferencesKey("tg_next_update_offset")
+        val KEY_TG_PROCESSED_COMMAND_IDS_JSON = stringPreferencesKey("tg_processed_command_ids_json")
+        val KEY_TG_PROCESSED_UPDATE_IDS_JSON = stringPreferencesKey("tg_processed_update_ids_json")
+        val KEY_TG_PENDING_REPLIES_JSON = stringPreferencesKey("tg_pending_replies_json")
         val KEY_BIOMETRIC_REQUIRED = booleanPreferencesKey("biometric_required_sensitive")
         val KEY_APP_INVENTORY_CONSENT = booleanPreferencesKey("app_inventory_consent")
         val KEY_PERIODIC_REPORT_ENABLED = booleanPreferencesKey("periodic_report_enabled")

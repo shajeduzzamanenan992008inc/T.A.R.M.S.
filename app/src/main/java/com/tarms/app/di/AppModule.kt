@@ -4,6 +4,20 @@ import com.tarms.app.command.AndroidActionExecutor
 import com.tarms.app.command.CommandTranslator
 import com.tarms.app.command.DefaultAndroidActionExecutor
 import com.tarms.app.command.LocalNaturalLanguageCommandTranslator
+import com.tarms.app.control.controllers.AccessibilityController
+import com.tarms.app.control.controllers.AndroidAccessibilityController
+import com.tarms.app.control.controllers.AndroidAppManagementController
+import com.tarms.app.control.controllers.AndroidDiagnosticsActionController
+import com.tarms.app.control.controllers.AndroidFileManagementController
+import com.tarms.app.control.controllers.AndroidScreenSessionController
+import com.tarms.app.control.controllers.AndroidSystemSettingsController
+import com.tarms.app.control.controllers.AppManagementController
+import com.tarms.app.control.controllers.DiagnosticsActionController
+import com.tarms.app.control.controllers.FileManagementController
+import com.tarms.app.control.controllers.ScreenSessionController
+import com.tarms.app.control.controllers.SystemSettingsController
+import com.tarms.app.intelligence.AiCommandTranslator
+import com.tarms.app.intelligence.OnDeviceAiCommandTranslator
 import com.tarms.app.core.common.SystemTimeProvider
 import com.tarms.app.core.common.TimeProvider
 import com.tarms.app.core.config.AppConfig
@@ -79,6 +93,10 @@ object NetworkAndConfigModule {
     @Provides
     @Singleton
     fun provideTimeProvider(): TimeProvider = SystemTimeProvider()
+
+    @Provides
+    @Singleton
+    fun provideAiCommandTranslator(): AiCommandTranslator = OnDeviceAiCommandTranslator()
 
     @Provides
     @Singleton
@@ -276,4 +294,40 @@ abstract class BindingsModule {
     abstract fun bindAndroidActionExecutor(
         impl: DefaultAndroidActionExecutor,
     ): AndroidActionExecutor
+
+    @Binds
+    @Singleton
+    abstract fun bindSystemSettingsController(
+        impl: AndroidSystemSettingsController,
+    ): SystemSettingsController
+
+    @Binds
+    @Singleton
+    abstract fun bindAppManagementController(
+        impl: AndroidAppManagementController,
+    ): AppManagementController
+
+    @Binds
+    @Singleton
+    abstract fun bindAccessibilityController(
+        impl: AndroidAccessibilityController,
+    ): AccessibilityController
+
+    @Binds
+    @Singleton
+    abstract fun bindScreenSessionController(
+        impl: AndroidScreenSessionController,
+    ): ScreenSessionController
+
+    @Binds
+    @Singleton
+    abstract fun bindFileManagementController(
+        impl: AndroidFileManagementController,
+    ): FileManagementController
+
+    @Binds
+    @Singleton
+    abstract fun bindDiagnosticsActionController(
+        impl: AndroidDiagnosticsActionController,
+    ): DiagnosticsActionController
 }

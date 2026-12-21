@@ -17,6 +17,13 @@ import dagger.hilt.android.qualifiers.ApplicationContext
 import javax.inject.Inject
 import javax.inject.Singleton
 
+data class FeatureCapabilityReadiness(
+    val id: String,
+    val title: String,
+    val isReady: Boolean,
+    val statusDetail: String,
+)
+
 data class PermissionReadinessSnapshot(
     val internetGranted: Boolean,
     val networkStateGranted: Boolean,
@@ -42,6 +49,67 @@ data class PermissionReadinessSnapshot(
         }
 
     val totalControlChecks: Int = 4
+
+    fun featureReadiness(): List<FeatureCapabilityReadiness> = listOf(
+        FeatureCapabilityReadiness(
+            id = "telegram_commands",
+            title = "Telegram Command Polling",
+            isReady = internetGranted,
+            statusDetail = if (internetGranted) "Ready over direct HTTPS." else "INTERNET permission missing.",
+        ),
+        FeatureCapabilityReadiness(
+            id = "audio_and_apps",
+            title = "Audio, App Launch & Diagnostics",
+            isReady = true,
+            statusDetail = "Available without Accessibility or Device Admin.",
+        ),
+        FeatureCapabilityReadiness(
+            id = "display_controls",
+            title = "Brightness & Screen Timeout",
+            isReady = writeSettingsGranted,
+            statusDetail = if (writeSettingsGranted) {
+                "Ready (Modify System Settings granted)."
+            } else {
+                "Unavailable until Modify System Settings (WRITE_SETTINGS) is granted."
+            },
+        ),
+        FeatureCapabilityReadiness(
+            id = "accessibility_gestures",
+            title = "Navigation & Coordinate Gestures",
+            isReady = accessibilityEnabled,
+            statusDetail = if (accessibilityEnabled) {
+                "Ready (Back, Home, Recents, Shade, Tap/Swipe/Long-Press/Scroll; screen reading remains off)."
+            } else {
+                "Unavailable until T.A.R.M.S. Accessibility Service is enabled in Android Settings."
+            },
+        ),
+        FeatureCapabilityReadiness(
+            id = "device_lock",
+            title = "Remote Device Lock",
+            isReady = accessibilityEnabled || deviceAdminEnabled,
+            statusDetail = if (accessibilityEnabled || deviceAdminEnabled) {
+                "Ready via Accessibility (Android 9+) or Device Admin (force-lock only)."
+            } else {
+                "Unavailable until Accessibility Service (Android 9+) or Device Admin (force-lock only) is enabled."
+            },
+        ),
+        FeatureCapabilityReadiness(
+            id = "screen_share",
+            title = "Guided Screen Share",
+            isReady = false,
+            statusDetail = "Requires on-screen Android MediaProjection consent before each session.",
+        ),
+        FeatureCapabilityReadiness(
+            id = "foreground_alerts",
+            title = "Foreground Session Alerts",
+            isReady = notificationsState == PermissionState.GRANTED || notificationsState == PermissionState.NOT_REQUIRED_ON_OS,
+            statusDetail = when (notificationsState) {
+                PermissionState.GRANTED, PermissionState.NOT_REQUIRED_ON_OS -> "Ready."
+                PermissionState.DENIED -> "Notification permission denied on Android 13+."
+                PermissionState.PERMANENTLY_EXCLUDED -> "Excluded by policy."
+            },
+        ),
+    )
 }
 
 interface PermissionReadinessChecker {

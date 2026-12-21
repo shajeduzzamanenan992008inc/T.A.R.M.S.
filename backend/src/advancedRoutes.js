@@ -784,6 +784,11 @@ export function createAdvancedRoutes({
           }
         }
 
+        if (cmd.commandType === 'NL_DEVICE_COMMAND' && cmd.ownerChatId && gateway?.tryReply) {
+          const replyText = redactSecrets(String(body.resultSummary || res.command.resultSummary || `Command ${nextStatus}.`));
+          await gateway.tryReply(cmd.ownerChatId, replyText);
+        }
+
         return respond(200, { command: res.command, serverTimeEpochMs: nowMs });
       }
 

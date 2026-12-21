@@ -141,6 +141,48 @@ class PermissionAndExecutorRobolectricTest {
 
         val volume = executor.execute(CommandAction.SetVolume(50))
         assertEquals(CommandStatus.SUCCESS, volume.status)
+
+        val ringVol = executor.execute(CommandAction.SetStreamVolume(AudioStream.RINGTONE, 40))
+        assertTrue(ringVol.status == CommandStatus.SUCCESS || ringVol.status == CommandStatus.WAITING_FOR_PERMISSION)
+
+        val unmute = executor.execute(CommandAction.AdjustVolume(VolumeDirection.UNMUTE))
+        assertEquals(CommandStatus.SUCCESS, unmute.status)
+
+        assertEquals(CommandStatus.WAITING_FOR_PERMISSION, executor.execute(CommandAction.SetScreenTimeout(60)).status)
+        assertEquals(CommandStatus.WAITING_FOR_PERMISSION, executor.execute(CommandAction.GestureTap(540, 960)).status)
+        assertEquals(CommandStatus.WAITING_FOR_PERMISSION, executor.execute(CommandAction.GestureSwipe(100, 900, 100, 200, 350L)).status)
+        assertEquals(CommandStatus.WAITING_FOR_PERMISSION, executor.execute(CommandAction.GestureLongPress(540, 960, 700L)).status)
+        assertEquals(CommandStatus.WAITING_FOR_PERMISSION, executor.execute(CommandAction.GestureScroll(ScrollDirection.DOWN)).status)
+        assertEquals(CommandStatus.WAITING_FOR_PERMISSION, executor.execute(CommandAction.NavigateRecents).status)
+        assertEquals(CommandStatus.WAITING_FOR_PERMISSION, executor.execute(CommandAction.OpenNotifications).status)
+        assertEquals(CommandStatus.WAITING_FOR_PERMISSION, executor.execute(CommandAction.OpenQuickSettings).status)
+        assertEquals(CommandStatus.SUCCESS, executor.execute(CommandAction.OpenAppDetails("youtube")).status)
+        assertEquals(CommandStatus.SUCCESS, executor.execute(CommandAction.OpenAppPermissions("youtube")).status)
+        assertEquals(CommandStatus.SUCCESS, executor.execute(CommandAction.OpenSettings(SettingsSection.NETWORK)).status)
+        assertEquals(CommandStatus.SUCCESS, executor.execute(CommandAction.OpenSettings(SettingsSection.AIRPLANE_MODE)).status)
+        assertEquals(CommandStatus.UNSUPPORTED, executor.execute(CommandAction.Ambiguous("Clarify")).status)
+        assertEquals(CommandStatus.UNSUPPORTED, executor.execute(CommandAction.UiElementInteractionUnsupported("Privacy")).status)
+
+        // Verify StartScreenShare reports active session honestly when ScreenShareController is already sharing.
+        val activeShareController = NoOpScreenShareController()
+        activeShareController.startSharing(android.app.Activity.RESULT_OK, Intent("consent"), "sess-12345")
+        val shareExecutor = DefaultAndroidActionExecutor(
+            context = context,
+            permissionChecker = fakePermissionChecker(context),
+            diagnosticsProvider = fakeDiagnostics,
+            appInventoryProvider = fakeApps,
+            screenShareController = activeShareController,
+        )
+        assertEquals(CommandStatus.SUCCESS, shareExecutor.execute(CommandAction.StartScreenShare).status)
+        assertEquals(CommandStatus.SUCCESS, shareExecutor.execute(CommandAction.StopScreenShare).status)
+        assertFalse(activeShareController.state.value.isSharing)
+
+        // Feature-specific readiness does not block audio/apps/diagnostics when optional permissions are off.
+        val readiness = fakePermissionChecker(context).snapshot().featureReadiness()
+        assertTrue(readiness.first { it.id == "audio_and_apps" }.isReady)
+        assertFalse(readiness.first { it.id == "display_controls" }.isReady)
+        assertFalse(readiness.first { it.id == "accessibility_gestures" }.isReady)
+        assertFalse(readiness.first { it.id == "device_lock" }.isReady)
     }
 
     @Test

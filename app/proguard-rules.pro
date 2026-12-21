@@ -12,3 +12,18 @@
     *** Companion;
 }
 -keep,includedescriptorclasses class com.tarms.app.presentation.navigation.**$$serializer { *; }
+-keepclassmembers class com.tarms.app.presentation.navigation.** {
+    *** Companion;
+}
+-keep,includedescriptorclasses class com.tarms.app.intelligence.**$$serializer { *; }
+-keepclassmembers class com.tarms.app.intelligence.** {
+    *** Companion;
+}
+-keep,includedescriptorclasses class com.tarms.app.control.**$$serializer { *; }
+-keepclassmembers class com.tarms.app.control.** {
+    *** Companion;
+}
+-keep,includedescriptorclasses class com.tarms.app.domain.model.**$$serializer { *; }
+-keepclassmembers class com.tarms.app.domain.model.** {
+    *** Companion;
+}

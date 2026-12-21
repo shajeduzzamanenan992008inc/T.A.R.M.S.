@@ -369,6 +369,7 @@ class OwnerUninstallSecurityTest {
         val a11yXml = context.resources.getXml(com.tarms.app.R.xml.tarms_accessibility_service)
         var event = a11yXml.eventType
         var sawRetrieveAttr = false
+        var sawGesturesAttr = false
         while (event != org.xmlpull.v1.XmlPullParser.END_DOCUMENT) {
             if (event == org.xmlpull.v1.XmlPullParser.START_TAG) {
                 val retrieve = a11yXml.getAttributeValue("http://schemas.android.com/apk/res/android", "canRetrieveWindowContent")
@@ -378,12 +379,14 @@ class OwnerUninstallSecurityTest {
                     assertEquals("false", retrieve)
                 }
                 if (gestures != null) {
-                    assertEquals("false", gestures)
+                    sawGesturesAttr = true
+                    assertEquals("true", gestures)
                 }
             }
             event = a11yXml.next()
         }
         assertTrue("Accessibility XML must explicitly set canRetrieveWindowContent=false", sawRetrieveAttr)
+        assertTrue("Accessibility XML must explicitly set canPerformGestures=true", sawGesturesAttr)
 
         val adminXml = context.resources.getXml(com.tarms.app.R.xml.tarms_device_admin)
         val policies = mutableListOf<String>()

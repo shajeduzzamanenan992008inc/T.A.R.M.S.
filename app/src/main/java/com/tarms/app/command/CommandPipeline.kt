@@ -11,7 +11,8 @@ import javax.inject.Singleton
 
 /**
  * End-to-end command pipeline:
- * Telegram Message → RECEIVED → TRANSLATING (text only!) → VALIDATING →
+ * Telegram Message → RECEIVED → OWNER AUTH VALIDATING (before translator!) →
+ * TRANSLATING (authorized raw text only!) → ACTION VALIDATING →
  * WAITING_FOR_PERMISSION / EXECUTING → Native Android Executor → Result →
  * separate Telegram response channel (never sent back to [CommandTranslator]).
  */
@@ -30,6 +31,7 @@ class CommandPipeline @Inject constructor(
         command: IncomingTelegramCommand,
         authorizedChatId: String,
         isTelegramConnected: Boolean,
+        onProcessed: (suspend (commandId: String, telegramUpdateId: Long?) -> Unit)? = null,
         responseSender: (suspend (chatId: String, message: String) -> Unit)? = null,
     ): CommandExecutionRecord {
         val statusHistory = mutableListOf<CommandStatus>()
@@ -42,53 +44,84 @@ class CommandPipeline @Inject constructor(
         val safeText = securityValidator.redactSecrets(command.text)
         val maskedChat = securityValidator.maskChatId(command.senderChatId)
 
-        // 2. TRANSLATING — strictly ONLY the raw command text is passed to the translator.
-        transition(CommandStatus.TRANSLATING)
-        val translated = translator.translate(command.text)
-
-        // 3. VALIDATING
+        // 2. OWNER CHAT AUTHORIZATION & REPLAY CHECK — strictly BEFORE invoking translator!
         transition(CommandStatus.VALIDATING)
-        val validation = validator.validate(
+        val authResult = validator.authorizeSender(
             command = command,
-            translated = translated,
             authorizedChatId = authorizedChatId,
             isTelegramConnected = isTelegramConnected,
         )
+        if (authResult !is CommandValidationResult.Valid) {
+            val (finalStatus, actionLabel, message) = when (authResult) {
+                is CommandValidationResult.Unauthorized -> Triple(
+                    CommandStatus.CANCELLED,
+                    "UNAUTHORIZED",
+                    authResult.reason,
+                )
+                is CommandValidationResult.Duplicate -> Triple(
+                    CommandStatus.CANCELLED,
+                    "DUPLICATE",
+                    authResult.reason,
+                )
+                is CommandValidationResult.Prohibited -> {
+                    validator.markProcessed(command.commandId, command.telegramUpdateId)
+                    onProcessed?.invoke(command.commandId, command.telegramUpdateId)
+                    Triple(
+                        CommandStatus.UNSUPPORTED,
+                        "PROHIBITED",
+                        securityValidator.redactSecrets(authResult.reason),
+                    )
+                }
+                is CommandValidationResult.Invalid -> {
+                    validator.markProcessed(command.commandId, command.telegramUpdateId)
+                    onProcessed?.invoke(command.commandId, command.telegramUpdateId)
+                    Triple(
+                        CommandStatus.FAILED,
+                        "INVALID",
+                        securityValidator.redactSecrets(authResult.reason),
+                    )
+                }
+                CommandValidationResult.Valid -> error("Unreachable")
+            }
+            transition(finalStatus)
+            val rejectedRecord = CommandExecutionRecord(
+                commandId = command.commandId,
+                telegramUpdateId = command.telegramUpdateId,
+                chatIdMasked = maskedChat,
+                sanitizedCommandText = safeText,
+                actionName = actionLabel,
+                status = finalStatus,
+                resultMessage = message,
+                statusHistory = statusHistory.toList(),
+                timestampEpochMs = timeProvider.nowEpochMs(),
+            )
+            appendRecord(rejectedRecord)
+
+            // Only notify the authorized owner for non-unauthorized, non-duplicate rejections.
+            if (authResult !is CommandValidationResult.Unauthorized &&
+                authResult !is CommandValidationResult.Duplicate &&
+                responseSender != null
+            ) {
+                val reply = formatTelegramReply(rejectedRecord)
+                runCatching {
+                    responseSender(authorizedChatId, securityValidator.redactSecrets(reply))
+                }
+            }
+            return rejectedRecord
+        }
+
+        // 3. TRANSLATING — strictly ONLY the authorized raw command text reaches the translator.
+        transition(CommandStatus.TRANSLATING)
+        val translated = translator.translate(command.text)
+
+        // 4. ACTION VALIDATING
+        val validation = validator.validateAction(translated)
 
         val record = when (validation) {
-            is CommandValidationResult.Duplicate -> {
-                transition(CommandStatus.CANCELLED)
-                CommandExecutionRecord(
-                    commandId = command.commandId,
-                    telegramUpdateId = command.telegramUpdateId,
-                    chatIdMasked = maskedChat,
-                    sanitizedCommandText = safeText,
-                    actionName = translated.action.actionName,
-                    status = CommandStatus.CANCELLED,
-                    resultMessage = validation.reason,
-                    statusHistory = statusHistory.toList(),
-                    timestampEpochMs = timeProvider.nowEpochMs(),
-                )
-            }
-            is CommandValidationResult.Unauthorized -> {
-                transition(CommandStatus.CANCELLED)
-                // Do NOT reply to unauthorized senders!
-                CommandExecutionRecord(
-                    commandId = command.commandId,
-                    telegramUpdateId = command.telegramUpdateId,
-                    chatIdMasked = maskedChat,
-                    sanitizedCommandText = safeText,
-                    actionName = translated.action.actionName,
-                    status = CommandStatus.CANCELLED,
-                    resultMessage = validation.reason,
-                    statusHistory = statusHistory.toList(),
-                    timestampEpochMs = timeProvider.nowEpochMs(),
-                )
-            }
             is CommandValidationResult.Prohibited -> {
                 validator.markProcessed(command.commandId, command.telegramUpdateId)
+                onProcessed?.invoke(command.commandId, command.telegramUpdateId)
                 transition(CommandStatus.UNSUPPORTED)
-                val safeMsg = securityValidator.redactSecrets(validation.reason)
                 CommandExecutionRecord(
                     commandId = command.commandId,
                     telegramUpdateId = command.telegramUpdateId,
@@ -96,15 +129,15 @@ class CommandPipeline @Inject constructor(
                     sanitizedCommandText = safeText,
                     actionName = translated.action.actionName,
                     status = CommandStatus.UNSUPPORTED,
-                    resultMessage = safeMsg,
+                    resultMessage = securityValidator.redactSecrets(validation.reason),
                     statusHistory = statusHistory.toList(),
                     timestampEpochMs = timeProvider.nowEpochMs(),
                 )
             }
             is CommandValidationResult.Invalid -> {
                 validator.markProcessed(command.commandId, command.telegramUpdateId)
+                onProcessed?.invoke(command.commandId, command.telegramUpdateId)
                 transition(CommandStatus.FAILED)
-                val safeMsg = securityValidator.redactSecrets(validation.reason)
                 CommandExecutionRecord(
                     commandId = command.commandId,
                     telegramUpdateId = command.telegramUpdateId,
@@ -112,14 +145,15 @@ class CommandPipeline @Inject constructor(
                     sanitizedCommandText = safeText,
                     actionName = translated.action.actionName,
                     status = CommandStatus.FAILED,
-                    resultMessage = safeMsg,
+                    resultMessage = securityValidator.redactSecrets(validation.reason),
                     statusHistory = statusHistory.toList(),
                     timestampEpochMs = timeProvider.nowEpochMs(),
                 )
             }
             CommandValidationResult.Valid -> {
-                // Mark processed before executing so concurrent retries cannot double-run.
+                // Record processed durably before executing so crashes/retries cannot double-run.
                 validator.markProcessed(command.commandId, command.telegramUpdateId)
+                onProcessed?.invoke(command.commandId, command.telegramUpdateId)
                 transition(CommandStatus.EXECUTING)
                 val outcome = try {
                     executor.execute(translated.action)
@@ -144,16 +178,29 @@ class CommandPipeline @Inject constructor(
                     timestampEpochMs = timeProvider.nowEpochMs(),
                 )
             }
+            is CommandValidationResult.Unauthorized,
+            is CommandValidationResult.Duplicate,
+            -> {
+                transition(CommandStatus.CANCELLED)
+                CommandExecutionRecord(
+                    commandId = command.commandId,
+                    telegramUpdateId = command.telegramUpdateId,
+                    chatIdMasked = maskedChat,
+                    sanitizedCommandText = safeText,
+                    actionName = "CANCELLED",
+                    status = CommandStatus.CANCELLED,
+                    resultMessage = "Command cancelled.",
+                    statusHistory = statusHistory.toList(),
+                    timestampEpochMs = timeProvider.nowEpochMs(),
+                )
+            }
         }
 
         appendRecord(record)
 
         // Separate Telegram response channel — ONLY authorized owner chat receives result,
         // and the result is NEVER fed back into the translator.
-        if (validation !is CommandValidationResult.Unauthorized &&
-            validation !is CommandValidationResult.Duplicate &&
-            responseSender != null
-        ) {
+        if (responseSender != null) {
             val reply = formatTelegramReply(record)
             runCatching {
                 responseSender(authorizedChatId, securityValidator.redactSecrets(reply))
@@ -161,6 +208,10 @@ class CommandPipeline @Inject constructor(
         }
 
         return record
+    }
+
+    fun hydrateProcessedIds(commandIds: Collection<String>, updateIds: Collection<Long>) {
+        validator.hydrateProcessedIds(commandIds, updateIds)
     }
 
     private fun appendRecord(record: CommandExecutionRecord) {

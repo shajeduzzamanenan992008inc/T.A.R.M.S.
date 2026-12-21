@@ -230,6 +230,7 @@ data class RemoteCommandDto(
     val expired: Boolean = false,
     val resultSummary: String = "",
     val errorCode: String = "",
+    val payload: Map<String, String> = emptyMap(),
 )
 
 @Serializable

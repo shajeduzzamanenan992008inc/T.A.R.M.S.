@@ -31,6 +31,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.minimumInteractiveComponentSize
@@ -40,7 +41,9 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusDirection
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
@@ -193,13 +196,32 @@ fun TelegramSetupContent(
                 .padding(horizontal = TarmsSpacing.screenHorizontal, vertical = 16.dp),
             verticalArrangement = Arrangement.spacedBy(TarmsSpacing.sectionGap),
         ) {
+            Surface(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .tarmsStaggeredEntrance(0),
+                shape = MaterialTheme.shapes.large,
+                color = MaterialTheme.colorScheme.surfaceContainer,
+            ) {
+                Image(
+                    painter = painterResource(id = R.drawable.tarms_hero_banner),
+                    contentDescription = stringResource(R.string.cd_brand_shield),
+                    contentScale = ContentScale.Crop,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(104.dp)
+                        .clip(MaterialTheme.shapes.large),
+                )
+            }
+
             HeroBannerCard(
                 title = "Bot Connection Status",
                 subtitle = bannerSubtitle,
                 badgeLabel = badgeLabel,
                 badgeTone = badgeTone,
+                showArtworkBackdrop = false,
                 modifier = Modifier
-                    .tarmsStaggeredEntrance(0)
+                    .tarmsStaggeredEntrance(1)
                     .testTag("telegram_status_card"),
             ) {
                 TarmsTelegramBridgeVisual(
@@ -229,7 +251,7 @@ fun TelegramSetupContent(
             }
 
             TARMSGlassPanel(
-                modifier = Modifier.tarmsStaggeredEntrance(1),
+                modifier = Modifier.tarmsStaggeredEntrance(2),
             ) {
                 TARMSSectionHeader(
                     title = "Bot Credentials",
