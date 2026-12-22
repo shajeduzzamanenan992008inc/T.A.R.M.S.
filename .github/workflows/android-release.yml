@@ -66,16 +66,16 @@ jobs:
       - name: Validate release signing secrets exist
         if: steps.mode.outputs.build_mode == 'signed_release'
         env:
-          HAS_KEYSTORE: ${{ secrets.TARMS_RELEASE_KEYSTORE_BASE64 != '' }}
-          HAS_STORE_PASS: ${{ secrets.TARMS_RELEASE_STORE_PASSWORD != '' }}
-          HAS_KEY_ALIAS: ${{ secrets.TARMS_RELEASE_KEY_ALIAS != '' }}
-          HAS_KEY_PASS: ${{ secrets.TARMS_RELEASE_KEY_PASSWORD != '' }}
+          HAS_KEYSTORE: ${{ secrets.ANDROID_UPLOAD_KEYSTORE_BASE64 != '' }}
+          HAS_STORE_PASS: ${{ secrets.ANDROID_UPLOAD_STORE_PASSWORD != '' }}
+          HAS_KEY_ALIAS: ${{ secrets.ANDROID_UPLOAD_KEY_ALIAS != '' }}
+          HAS_KEY_PASS: ${{ secrets.ANDROID_UPLOAD_KEY_PASSWORD != '' }}
         run: |
           missing=()
-          [ "$HAS_KEYSTORE" = "true" ] || missing+=("TARMS_RELEASE_KEYSTORE_BASE64")
-          [ "$HAS_STORE_PASS" = "true" ] || missing+=("TARMS_RELEASE_STORE_PASSWORD")
-          [ "$HAS_KEY_ALIAS" = "true" ] || missing+=("TARMS_RELEASE_KEY_ALIAS")
-          [ "$HAS_KEY_PASS" = "true" ] || missing+=("TARMS_RELEASE_KEY_PASSWORD")
+          [ "$HAS_KEYSTORE" = "true" ] || missing+=("ANDROID_UPLOAD_KEYSTORE_BASE64")
+          [ "$HAS_STORE_PASS" = "true" ] || missing+=("ANDROID_UPLOAD_STORE_PASSWORD")
+          [ "$HAS_KEY_ALIAS" = "true" ] || missing+=("ANDROID_UPLOAD_KEY_ALIAS")
+          [ "$HAS_KEY_PASS" = "true" ] || missing+=("ANDROID_UPLOAD_KEY_PASSWORD")
           if [ "${#missing[@]}" -gt 0 ]; then
             echo "::error title=Release signing not configured::Missing required secrets (${missing[*]}). Configure them in GitHub Actions Secrets, or run manually with build_mode=test_apk."
             {
@@ -158,9 +158,9 @@ jobs:
       - name: Materialize and validate ephemeral upload keystore
         if: steps.mode.outputs.build_mode == 'signed_release'
         env:
-          KEYSTORE_B64: ${{ secrets.TARMS_RELEASE_KEYSTORE_BASE64 }}
-          KEY_ALIAS: ${{ secrets.TARMS_RELEASE_KEY_ALIAS }}
-          STORE_PASS: ${{ secrets.TARMS_RELEASE_STORE_PASSWORD }}
+          KEYSTORE_B64: ${{ secrets.ANDROID_UPLOAD_KEYSTORE_BASE64 }}
+          KEY_ALIAS: ${{ secrets.ANDROID_UPLOAD_KEY_ALIAS }}
+          STORE_PASS: ${{ secrets.ANDROID_UPLOAD_STORE_PASSWORD }}
         run: |
           set -euo pipefail
           umask 077
@@ -193,9 +193,9 @@ jobs:
         timeout-minutes: 25
         env:
           TARMS_RELEASE_STORE_FILE: ${{ runner.temp }}/tarms-upload-keystore.jks
-          TARMS_RELEASE_STORE_PASSWORD: ${{ secrets.TARMS_RELEASE_STORE_PASSWORD }}
-          TARMS_RELEASE_KEY_ALIAS: ${{ secrets.TARMS_RELEASE_KEY_ALIAS }}
-          TARMS_RELEASE_KEY_PASSWORD: ${{ secrets.TARMS_RELEASE_KEY_PASSWORD }}
+          TARMS_RELEASE_STORE_PASSWORD: ${{ secrets.ANDROID_UPLOAD_STORE_PASSWORD }}
+          TARMS_RELEASE_KEY_ALIAS: ${{ secrets.ANDROID_UPLOAD_KEY_ALIAS }}
+          TARMS_RELEASE_KEY_PASSWORD: ${{ secrets.ANDROID_UPLOAD_KEY_PASSWORD }}
         run: |
           set -euo pipefail
           ./gradlew :app:verifyReleaseSigningConfig -PrequireSignedRelease=true :app:assembleRelease :app:bundleRelease --no-daemon --stacktrace -Dorg.gradle.java.home="$JAVA_HOME"
