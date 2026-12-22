@@ -137,6 +137,53 @@ object TelegramMessageTemplates {
         }
     }
 
+    /** Overflow-safe human-readable uptime formatter for continuous 24/7 operation. */
+    fun formatUptimeDuration(durationMs: Long?): String? {
+        if (durationMs == null || durationMs < 0L) return null
+        val totalSeconds = durationMs / 1_000L
+        val days = totalSeconds / 86_400L
+        val hours = (totalSeconds % 86_400L) / 3_600L
+        val minutes = (totalSeconds % 3_600L) / 60L
+        val seconds = totalSeconds % 60L
+        return when {
+            days > 0L -> "${days}d ${hours}h ${minutes}m"
+            hours > 0L -> "${hours}h ${minutes}m"
+            minutes > 0L -> "${minutes}m ${seconds}s"
+            else -> "$seconds s"
+        }
+    }
+
+    /** Localized labels for the 6 continuous availability states (EN / বাংলা / Banglish). */
+    fun availabilityStateLabel(
+        state: TelegramAvailabilityState,
+        language: TelegramLanguagePreference = TelegramLanguagePreference.AUTO,
+    ): String = when (language) {
+        TelegramLanguagePreference.BANGLA -> when (state) {
+            TelegramAvailabilityState.ONLINE -> "অনলাইন (২৪/৭ সক্রিয়)"
+            TelegramAvailabilityState.CONNECTING -> "সংযুক্ত হচ্ছে"
+            TelegramAvailabilityState.RECONNECTING -> "পুনরায় সংযোগ হচ্ছে"
+            TelegramAvailabilityState.OFFLINE -> "অফলাইন"
+            TelegramAvailabilityState.DEGRADED -> "আংশিক সক্রিয় (অপেক্ষমাণ রিপ্লাই)"
+            TelegramAvailabilityState.RECOVERING -> "পুনরুদ্ধার হচ্ছে"
+        }
+        TelegramLanguagePreference.BANGLISH -> when (state) {
+            TelegramAvailabilityState.ONLINE -> "ONLINE (24/7 Active)"
+            TelegramAvailabilityState.CONNECTING -> "Connect hochhe"
+            TelegramAvailabilityState.RECONNECTING -> "Reconnect hochhe"
+            TelegramAvailabilityState.OFFLINE -> "Offline"
+            TelegramAvailabilityState.DEGRADED -> "Degraded (pending reply)"
+            TelegramAvailabilityState.RECOVERING -> "Recover hochhe"
+        }
+        else -> when (state) {
+            TelegramAvailabilityState.ONLINE -> "ONLINE (24/7 Active)"
+            TelegramAvailabilityState.CONNECTING -> "Connecting"
+            TelegramAvailabilityState.RECONNECTING -> "Reconnecting"
+            TelegramAvailabilityState.OFFLINE -> "Offline"
+            TelegramAvailabilityState.DEGRADED -> "Degraded (pending replies)"
+            TelegramAvailabilityState.RECOVERING -> "Recovering"
+        }
+    }
+
     /** Builds a backward-compatible Task Monitor pagination/filter callback string. */
     fun tasksPageCallback(page: Int, filter: String = "ALL"): String {
         val safeFilter = filter.uppercase(Locale.US).takeIf { it in VALID_TASK_FILTERS } ?: "ALL"
@@ -174,6 +221,55 @@ object TelegramMessageTemplates {
             .replace("&lt;", "<")
             .replace("&gt;", ">")
             .replace("&quot;", "\"")
+
+    /**
+     * Truncates Telegram HTML safely to at most [maxLen] characters without splitting
+     * HTML tags (`<b>`, `<i>`, `<code>`, `<pre>`) or entities (`&amp;`, `&lt;`, etc.),
+     * and closes any still-open formatting tags in LIFO order.
+     */
+    fun truncateHtmlSafely(html: String, maxLen: Int): String {
+        if (maxLen <= 0) return ""
+        if (html.length <= maxLen) return html
+        val supportedTagRegex = Regex("""<(/?)(b|i|code|pre)>""")
+        var limit = maxLen
+        while (limit > 0) {
+            var cut = html.substring(0, limit)
+            val lastLt = cut.lastIndexOf('<')
+            val lastGt = cut.lastIndexOf('>')
+            if (lastLt > lastGt) {
+                cut = cut.substring(0, lastLt)
+            }
+            val lastAmp = cut.lastIndexOf('&')
+            val lastSemi = cut.lastIndexOf(';')
+            if (lastAmp > lastSemi && (cut.length - lastAmp) <= 8) {
+                cut = cut.substring(0, lastAmp)
+            }
+            val openTags = ArrayDeque<String>()
+            supportedTagRegex.findAll(cut).forEach { match ->
+                val isClose = match.groupValues[1] == "/"
+                val tag = match.groupValues[2]
+                if (!isClose) {
+                    openTags.addLast(tag)
+                } else if (openTags.isNotEmpty()) {
+                    val idx = openTags.lastIndexOf(tag)
+                    if (idx >= 0) {
+                        while (openTags.size > idx) openTags.removeLast()
+                    }
+                }
+            }
+            val closing = buildString {
+                while (openTags.isNotEmpty()) {
+                    append("</").append(openTags.removeLast()).append('>')
+                }
+            }
+            val candidate = cut + closing
+            if (candidate.length <= maxLen) return candidate
+            val overflow = candidate.length - maxLen
+            limit = (cut.length - overflow).coerceAtLeast(0)
+            if (limit == cut.length) limit--
+        }
+        return ""
+    }
 
     fun welcome(
         connected: Boolean,
@@ -241,9 +337,9 @@ object TelegramMessageTemplates {
             append("<i>⚡ ${escapeHtml(TARMSBrandSystem.FOUNDER_CREDIT)}</i>\n")
             append("<code>${TARMSBrandSystem.Symbols.DIVIDER}</code>")
         }
-        val caption = html.take(TELEGRAM_CAPTION_MAX)
+        val caption = truncateHtmlSafely(html, TELEGRAM_CAPTION_MAX)
         return TelegramRenderedMessage(
-            textHtml = html.take(TELEGRAM_TEXT_MAX),
+            textHtml = truncateHtmlSafely(html, TELEGRAM_TEXT_MAX),
             plainFallback = stripHtml(html).take(TELEGRAM_TEXT_MAX),
             replyMarkup = mainMenuKeyboard(language),
             photoCaptionHtml = caption,
@@ -356,12 +452,34 @@ object TelegramMessageTemplates {
             else ->
                 "Type any natural-language command in English, Bangla, or Banglish. AI translates intent locally; Android strictly validates and executes every authorized action."
         }
+        val examplesTitle = when (language) {
+            TelegramLanguagePreference.BANGLA -> "উদাহরণ"
+            TelegramLanguagePreference.BANGLISH -> "Examples"
+            else -> "Examples"
+        }
+        val shieldNote = when (language) {
+            TelegramLanguagePreference.BANGLA -> "ট্রান্সলেশনের আগেই মালিক-অনুমোদন যাচাই করা হয়।"
+            TelegramLanguagePreference.BANGLISH -> "Translation-er agei owner-only authorization chole."
+            else -> "Owner-only authorization runs before translation."
+        }
+        val controlsBtn = when (language) {
+            TelegramLanguagePreference.BANGLA -> "Android কন্ট্রোল"
+            else -> "Android Controls"
+        }
+        val historyBtn = when (language) {
+            TelegramLanguagePreference.BANGLA -> "কমান্ড হিস্ট্রি"
+            else -> "Command History"
+        }
+        val backBtn = when (language) {
+            TelegramLanguagePreference.BANGLA -> "« মূল মেনু"
+            else -> "« Main Menu"
+        }
         val html = """
             <b>${TARMSBrandSystem.Symbols.AI} AI Command Center</b>
             
             ${escapeHtml(body)}
             
-            <b>Examples</b>
+            <b>$examplesTitle</b>
             ${TARMSBrandSystem.Symbols.ARROW} <code>Bluetooth settings kholo</code>
             ${TARMSBrandSystem.Symbols.ARROW} <code>Volume 50% koro</code>
             ${TARMSBrandSystem.Symbols.ARROW} <code>Flashlight on</code> / <code>off</code>
@@ -369,7 +487,7 @@ object TelegramMessageTemplates {
             ${TARMSBrandSystem.Symbols.ARROW} <code>call end</code> / <code>কল কাটো</code>
             ${TARMSBrandSystem.Symbols.ARROW} <code>YouTube open koro</code>
             
-            <i>${TARMSBrandSystem.Symbols.SHIELD} Owner-only authorization runs before translation.</i>
+            <i>${TARMSBrandSystem.Symbols.SHIELD} ${escapeHtml(shieldNote)}</i>
         """.trimIndent()
         return TelegramRenderedMessage(
             textHtml = html,
@@ -377,11 +495,11 @@ object TelegramMessageTemplates {
             replyMarkup = InlineKeyboardMarkupDto(
                 inlineKeyboard = listOf(
                     listOf(
-                        InlineKeyboardButtonDto("Android Controls", callbackData = CB_CONTROLS),
-                        InlineKeyboardButtonDto("Command History", callbackData = CB_HISTORY),
+                        InlineKeyboardButtonDto(controlsBtn, callbackData = CB_CONTROLS),
+                        InlineKeyboardButtonDto(historyBtn, callbackData = CB_HISTORY),
                     ),
                     listOf(
-                        InlineKeyboardButtonDto("« Main Menu", callbackData = CB_HOME),
+                        InlineKeyboardButtonDto(backBtn, callbackData = CB_HOME),
                     ),
                 ),
             ),
@@ -465,22 +583,43 @@ object TelegramMessageTemplates {
             else ->
                 "The Android app includes full <b>Voice Intelligence</b> (Bangla / Banglish / English SpeechRecognizer + TTS). Incoming Telegram voice notes and audio messages are handled by the owner-gated voice receiver: voice captions execute directly, and voice audio is transcribed via your configured HTTPS Whisper-compatible endpoint (or acknowledged honestly when disabled)."
         }
+        val sectionTitle = when (language) {
+            TelegramLanguagePreference.BANGLA -> "সমর্থিত ভয়েস পাইপলাইন (ইন-অ্যাপ)"
+            TelegramLanguagePreference.BANGLISH -> "Supported Voice Pipeline (In-App)"
+            else -> "Supported Voice Pipeline (In-App)"
+        }
+        val bullet1 = when (language) {
+            TelegramLanguagePreference.BANGLA -> "পুশ-টু-টক এবং তাৎক্ষণিক বন্ধসহ কন্টিনিউয়াস মোড"
+            TelegramLanguagePreference.BANGLISH -> "Push-to-talk o instant stop-shoho continuous mode"
+            else -> "Push-to-talk &amp; continuous mode with instant stop"
+        }
+        val bullet2 = when (language) {
+            TelegramLanguagePreference.BANGLA -> "শেয়ার্ড <code>CommandPipeline</code> ও মালিক-অনুমোদন"
+            TelegramLanguagePreference.BANGLISH -> "Shared <code>CommandPipeline</code> o owner authorization"
+            else -> "Shared <code>CommandPipeline</code> &amp; authorization"
+        }
+        val bullet3 = when (language) {
+            TelegramLanguagePreference.BANGLA -> "সঠিক কথ্য ফলাফল ফিডব্যাক (TTS)"
+            TelegramLanguagePreference.BANGLISH -> "Truthful spoken result feedback (TTS)"
+            else -> "Truthful spoken result feedback (TTS)"
+        }
         val html = """
             <b>${TARMSBrandSystem.Symbols.VOICE} Voice Intelligence</b>
             
             $detail
             
-            <b>Supported Voice Pipeline (In-App)</b>
-            ${TARMSBrandSystem.Symbols.ARROW} Push-to-talk &amp; continuous mode with instant stop
-            ${TARMSBrandSystem.Symbols.ARROW} Shared <code>CommandPipeline</code> &amp; authorization
-            ${TARMSBrandSystem.Symbols.ARROW} Truthful spoken result feedback (TTS)
+            <b>$sectionTitle</b>
+            ${TARMSBrandSystem.Symbols.ARROW} $bullet1
+            ${TARMSBrandSystem.Symbols.ARROW} $bullet2
+            ${TARMSBrandSystem.Symbols.ARROW} $bullet3
         """.trimIndent()
         return TelegramRenderedMessage(
             textHtml = html,
             plainFallback = stripHtml(html),
-            replyMarkup = backToHomeKeyboard(extraRow = listOf(
-                InlineKeyboardButtonDto("AI Command Center", callbackData = CB_AI_CENTER),
-            )),
+            replyMarkup = backToHomeKeyboard(
+                extraRow = listOf(InlineKeyboardButtonDto("AI Command Center", callbackData = CB_AI_CENTER)),
+                language = language,
+            ),
         )
     }
 
@@ -568,11 +707,22 @@ object TelegramMessageTemplates {
         val base = commandResult(record, style, language = language, reducedMotion = reducedMotion)
         val safeTranscript = escapeHtml(transcript)
         val voiceFrame = TelegramBotAnimationEngine.frameAt(TelegramBotMotionState.VOICE_PROCESSING, 0, reducedMotion)
-        val header = "<b>$voiceFrame Voice Command (${durationSeconds}s)</b>\n" +
-            "<i>Transcript:</i> “$safeTranscript”\n\n"
+        val voiceTitle = when (language) {
+            TelegramLanguagePreference.BANGLA -> "ভয়েস কমান্ড (${durationSeconds}s)"
+            else -> "Voice Command (${durationSeconds}s)"
+        }
+        val transcriptLabel = when (language) {
+            TelegramLanguagePreference.BANGLA -> "ট্রান্সক্রিপ্ট:"
+            else -> "Transcript:"
+        }
+        val header = "<b>$voiceFrame $voiceTitle</b>\n" +
+            "<i>$transcriptLabel</i> “$safeTranscript”\n\n"
         val html = header + base.textHtml
-        val plain = "Voice Command (${durationSeconds}s)\nTranscript: \"$transcript\"\n\n${base.plainFallback}"
-        return base.copy(textHtml = html.take(TELEGRAM_TEXT_MAX), plainFallback = plain.take(TELEGRAM_TEXT_MAX))
+        val plain = "$voiceTitle\n$transcriptLabel \"$transcript\"\n\n${base.plainFallback}"
+        return base.copy(
+            textHtml = truncateHtmlSafely(html, TELEGRAM_TEXT_MAX),
+            plainFallback = plain.take(TELEGRAM_TEXT_MAX),
+        )
     }
 
     fun voiceCommandErrorNotice(
@@ -661,7 +811,7 @@ object TelegramMessageTemplates {
         )
         val titleHeader = "<b>${category.motionState.symbol} ${escapeHtml(category.title(language))}</b>\n"
         return stateCard.copy(
-            textHtml = (titleHeader + stateCard.textHtml).take(TELEGRAM_TEXT_MAX),
+            textHtml = truncateHtmlSafely(titleHeader + stateCard.textHtml, TELEGRAM_TEXT_MAX),
             plainFallback = ("${category.title(language)}\n${stateCard.plainFallback}").take(TELEGRAM_TEXT_MAX),
         )
     }
@@ -714,10 +864,19 @@ object TelegramMessageTemplates {
                 if (normalizedFilter == "ALL") "<i>No commands recorded in this session yet.</i>\nSend a command or tap a control below."
                 else "<i>No commands match the $normalizedFilter filter.</i>"
         }
+        val pollerLabel = if (language == TelegramLanguagePreference.BANGLA) "পোলার:" else "Poller:"
+        val listeningLabel = when {
+            pollerStatus.isListening && language == TelegramLanguagePreference.BANGLA -> "${TARMSBrandSystem.Symbols.ONLINE} সক্রিয়"
+            pollerStatus.isListening -> "${TARMSBrandSystem.Symbols.ONLINE} Listening"
+            language == TelegramLanguagePreference.BANGLA -> "${TARMSBrandSystem.Symbols.OFFLINE} স্থগিত"
+            else -> "${TARMSBrandSystem.Symbols.OFFLINE} Standby"
+        }
+        val processedLabel = if (language == TelegramLanguagePreference.BANGLA) "প্রক্রিয়াকৃত:" else "Processed:"
+        val queuedLabel = if (language == TelegramLanguagePreference.BANGLA) "অপেক্ষমাণ রিপ্লাই:" else "Queued replies:"
         val html = buildString {
             append("<b>${TARMSBrandSystem.Symbols.TASKS} $title</b>\n")
-            append("Poller: ${if (pollerStatus.isListening) "${TARMSBrandSystem.Symbols.ONLINE} Listening" else "${TARMSBrandSystem.Symbols.OFFLINE} Standby"}")
-            append(" · Processed: ${pollerStatus.commandsProcessed} · Queued replies: ${pollerStatus.pendingRepliesCount}\n")
+            append("$pollerLabel $listeningLabel")
+            append(" · $processedLabel ${pollerStatus.commandsProcessed} · $queuedLabel ${pollerStatus.pendingRepliesCount}\n")
             append("Filter: <code>$normalizedFilter</code> · Page: <code>${safePage + 1}/$totalPages</code> (${filtered.size} total)\n\n")
             if (slice.isEmpty()) {
                 append(emptyText)
@@ -749,10 +908,10 @@ object TelegramMessageTemplates {
         )
         val rows = mutableListOf<List<InlineKeyboardButtonDto>>()
         rows += listOf(
-            filterBtn("ALL", "All"),
+            filterBtn("ALL", if (language == TelegramLanguagePreference.BANGLA) "সব" else "All"),
             filterBtn("SUCCESS", "OK"),
-            filterBtn("FAILED", "Failed"),
-            filterBtn("PENDING", "Pending"),
+            filterBtn("FAILED", if (language == TelegramLanguagePreference.BANGLA) "ব্যর্থ" else "Failed"),
+            filterBtn("PENDING", if (language == TelegramLanguagePreference.BANGLA) "অপেক্ষমাণ" else "Pending"),
         )
         if (totalPages > 1) {
             val navRow = mutableListOf<InlineKeyboardButtonDto>()
@@ -765,14 +924,23 @@ object TelegramMessageTemplates {
             if (navRow.isNotEmpty()) rows += navRow
         }
         rows += listOf(
-            InlineKeyboardButtonDto("Refresh Tasks", callbackData = tasksPageCallback(safePage, normalizedFilter)),
-            InlineKeyboardButtonDto("Diagnostics", callbackData = CB_DIAG),
+            InlineKeyboardButtonDto(
+                if (language == TelegramLanguagePreference.BANGLA) "রিফ্রেশ" else "Refresh Tasks",
+                callbackData = tasksPageCallback(safePage, normalizedFilter),
+            ),
+            InlineKeyboardButtonDto(
+                if (language == TelegramLanguagePreference.BANGLA) "ডায়াগনস্টিকস" else "Diagnostics",
+                callbackData = CB_DIAG,
+            ),
         )
         rows += listOf(
-            InlineKeyboardButtonDto("« Main Menu", callbackData = CB_HOME),
+            InlineKeyboardButtonDto(
+                if (language == TelegramLanguagePreference.BANGLA) "« মূল মেনু" else "« Main Menu",
+                callbackData = CB_HOME,
+            ),
         )
         return TelegramRenderedMessage(
-            textHtml = html.take(TELEGRAM_TEXT_MAX),
+            textHtml = truncateHtmlSafely(html, TELEGRAM_TEXT_MAX),
             plainFallback = stripHtml(html).take(TELEGRAM_TEXT_MAX),
             replyMarkup = InlineKeyboardMarkupDto(inlineKeyboard = rows),
         )
@@ -784,46 +952,109 @@ object TelegramMessageTemplates {
         language: TelegramLanguagePreference,
         responseStyle: TelegramResponseStyle,
         motionState: TelegramBotMotionState = if (connected) TelegramBotMotionState.CONNECTED else TelegramBotMotionState.DISCONNECTED,
+        healthSnapshot: TelegramHealthSnapshot? = null,
+        nowEpochMs: Long? = null,
     ): TelegramRenderedMessage {
-        val lastError = pollerStatus.lastPollError?.take(120) ?: "None"
-        val lastReplyError = pollerStatus.lastReplyError?.take(140)
+        val lastError = pollerStatus.lastPollError?.takeIf { it.isNotBlank() }?.let { sanitizeErrorForUser(it, maxLen = 120) }
+            ?: if (language == TelegramLanguagePreference.BANGLA) "নেই" else "None"
+        val lastReplyError = pollerStatus.lastReplyError?.takeIf { it.isNotBlank() }?.let { sanitizeErrorForUser(it, maxLen = 140) }
         val motionFrame = TelegramBotAnimationEngine.frameAt(motionState)
+        val isBn = language == TelegramLanguagePreference.BANGLA
+        val isBanglish = language == TelegramLanguagePreference.BANGLISH
+        val availability = healthSnapshot?.availabilityState ?: pollerStatus.availabilityState
+        val availabilityLabel = availabilityStateLabel(availability, language)
+        val title = when {
+            isBn -> "সিস্টেম স্ট্যাটাস ও হেলথ"
+            isBanglish -> "System Status &amp; Health"
+            else -> "System Status &amp; Health"
+        }
+        val connectedWord = if (connected) {
+            if (isBn) "${TARMSBrandSystem.Symbols.ONLINE} সংযুক্ত" else "${TARMSBrandSystem.Symbols.ONLINE} Connected"
+        } else {
+            if (isBn) "${TARMSBrandSystem.Symbols.OFFLINE} বিচ্ছিন্ন" else "${TARMSBrandSystem.Symbols.OFFLINE} Disconnected"
+        }
+        val pollingWord = if (pollerStatus.isListening) {
+            if (isBn) "সক্রিয়" else "Active"
+        } else {
+            if (isBn) "বন্ধ" else "Stopped"
+        }
+        val networkLabel = when (healthSnapshot?.networkAvailable ?: pollerStatus.networkAvailable) {
+            true -> if (isBn) "সংযুক্ত" else "Available"
+            false -> if (isBn) "বিচ্ছিন্ন (সাময়িক)" else "Unavailable (interrupted)"
+            null -> if (isBn) "অজানা" else "Unknown"
+        }
+        val tsFmt = SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.US)
+        val lastUpdateTs = (healthSnapshot?.lastSuccessfulUpdateEpochMs ?: pollerStatus.lastSuccessfulUpdateEpochMs)
+            ?.takeIf { it > 0L }?.let { tsFmt.format(Date(it)) } ?: "—"
+        val lastDeliveryTs = (healthSnapshot?.lastSuccessfulDeliveryEpochMs ?: pollerStatus.lastSuccessfulDeliveryEpochMs)
+            ?.takeIf { it > 0L }?.let { tsFmt.format(Date(it)) } ?: "—"
+        val runtimeText = if (nowEpochMs != null) {
+            val runtimeMs = healthSnapshot?.continuousRuntimeMs(nowEpochMs)
+                ?: pollerStatus.uptimeStartedEpochMs?.let { start -> if (nowEpochMs >= start) nowEpochMs - start else 0L }
+            formatUptimeDuration(runtimeMs)
+        } else {
+            null
+        }
+        val totalRetries = healthSnapshot?.totalRetryCount ?: pollerStatus.totalRetryCount
+        val consecutiveFailures = healthSnapshot?.consecutiveFailures ?: pollerStatus.consecutiveFailures
+        val lastCategory = healthSnapshot?.lastErrorCategory?.title(language)
+        val recoveryText = healthSnapshot?.recoveryStatus?.takeIf { it.isNotBlank() }?.let { sanitizeErrorForUser(it, maxLen = 100) }
+        val availabilityNote = when {
+            isBn -> "২৪/৭ মোড: অ্যাপে কোনো দৈনিক সময়সীমা নেই (Android ব্যাটারি/Doze/নেটওয়ার্ক সাপেক্ষে)।"
+            isBanglish -> "24/7 mode: App-e kono daily time limit nei (Android battery/Doze/network sapekkhe)."
+            else -> "24/7 mode: No app-defined daily limit (subject to Android battery, Doze &amp; network)."
+        }
         val html = buildString {
-            append("<b>${TARMSBrandSystem.Symbols.STATUS} System Status</b>\n")
+            append("<b>${TARMSBrandSystem.Symbols.STATUS} $title</b>\n")
             append("<code>[${motionState.progressBar}]</code> <i>${motionState.progressStepLabel}</i>\n\n")
-            append("<b>Telegram:</b> ${if (connected) "${TARMSBrandSystem.Symbols.ONLINE} Connected" else "${TARMSBrandSystem.Symbols.OFFLINE} Disconnected"}\n")
-            append("<b>Bot State:</b> $motionFrame ${escapeHtml(motionState.label(language))}\n")
-            append("<b>Polling:</b> ${if (pollerStatus.isListening) "Active" else "Stopped"}\n")
+            append("<b>Telegram:</b> $connectedWord\n")
+            append("<b>${if (isBn) "সার্ভিস হেলথ" else "Service Health"}:</b> <code>${availability.name}</code> · ${escapeHtml(availabilityLabel)}\n")
+            append("<b>${if (isBn) "নেটওয়ার্ক" else "Network"}:</b> ${escapeHtml(networkLabel)}\n")
+            append("<b>${if (isBn) "বট স্টেট" else "Bot State"}:</b> $motionFrame ${escapeHtml(motionState.label(language))}\n")
+            append("<b>${if (isBn) "পোলিং" else "Polling"}:</b> $pollingWord\n")
+            if (runtimeText != null) {
+                append("<b>${if (isBn) "চলমান সময়" else "Runtime"}:</b> <code>$runtimeText</code>\n")
+            }
             append("<b>Last Update ID:</b> <code>${pollerStatus.lastUpdateId ?: "—"}</code>\n")
-            append("<b>Commands Processed:</b> ${pollerStatus.commandsProcessed}\n")
-            append("<b>Replies Delivered:</b> ${pollerStatus.repliesDelivered}\n")
-            append("<b>Pending Replies:</b> ${pollerStatus.pendingRepliesCount}\n")
+            append("<b>${if (isBn) "সর্বশেষ আপডেট" else "Last Update"}:</b> <code>$lastUpdateTs</code>\n")
+            append("<b>${if (isBn) "সর্বশেষ রিপ্লাই" else "Last Delivery"}:</b> <code>$lastDeliveryTs</code>\n")
+            append("<b>${if (isBn) "প্রক্রিয়াকৃত কমান্ড" else "Commands Processed"}:</b> ${pollerStatus.commandsProcessed}\n")
+            append("<b>${if (isBn) "পৌঁছানো রিপ্লাই" else "Replies Delivered"}:</b> ${pollerStatus.repliesDelivered}\n")
+            append("<b>${if (isBn) "অপেক্ষমাণ রিপ্লাই" else "Pending Replies"}:</b> ${pollerStatus.pendingRepliesCount}\n")
+            append("<b>${if (isBn) "পুনঃচেষ্টা" else "Retries"}:</b> $totalRetries (consecutive errors: $consecutiveFailures)\n")
             if (pollerStatus.repliesFailed > 0 || pollerStatus.permanentReplyFailures > 0) {
-                append("<b>Reply Failures:</b> ${pollerStatus.repliesFailed} (permanent: ${pollerStatus.permanentReplyFailures})\n")
+                append("<b>${if (isBn) "ব্যর্থ রিপ্লাই" else "Reply Failures"}:</b> ${pollerStatus.repliesFailed} (permanent: ${pollerStatus.permanentReplyFailures})\n")
+            }
+            if (!lastCategory.isNullOrBlank()) {
+                append("<b>${if (isBn) "ত্রুটির ধরন" else "Error Category"}:</b> ${escapeHtml(lastCategory)}\n")
+            }
+            if (!recoveryText.isNullOrBlank()) {
+                append("<b>${if (isBn) "পুনরুদ্ধার অবস্থা" else "Recovery Status"}:</b> ${escapeHtml(recoveryText)}\n")
             }
             if (!lastReplyError.isNullOrBlank()) {
-                append("<b>Last Reply Error:</b> <code>${escapeHtml(lastReplyError)}</code>\n")
+                append("<b>${if (isBn) "সর্বশেষ রিপ্লাই ত্রুটি" else "Last Reply Error"}:</b> <code>${escapeHtml(lastReplyError)}</code>\n")
             }
-            append("<b>Language:</b> ${escapeHtml(language.label)}\n")
-            append("<b>Response Style:</b> ${escapeHtml(responseStyle.label)}\n")
-            append("<b>Last Error:</b> <code>${escapeHtml(lastError)}</code>\n\n")
+            append("<b>${if (isBn) "ভাষা" else "Language"}:</b> ${escapeHtml(language.label)}\n")
+            append("<b>${if (isBn) "রেসপন্স স্টাইল" else "Response Style"}:</b> ${escapeHtml(responseStyle.label)}\n")
+            append("<b>${if (isBn) "সর্বশেষ ত্রুটি" else "Last Error"}:</b> <code>${escapeHtml(lastError)}</code>\n\n")
+            append("<i>$availabilityNote</i>\n")
             append("<i>${escapeHtml(TARMSBrandSystem.FOUNDER_CREDIT)}</i>")
         }
         return TelegramRenderedMessage(
-            textHtml = html,
-            plainFallback = stripHtml(html),
+            textHtml = truncateHtmlSafely(html, TELEGRAM_TEXT_MAX),
+            plainFallback = stripHtml(html).take(TELEGRAM_TEXT_MAX),
             replyMarkup = InlineKeyboardMarkupDto(
                 inlineKeyboard = listOf(
                     listOf(
-                        InlineKeyboardButtonDto("Refresh", callbackData = CB_STATUS),
-                        InlineKeyboardButtonDto("Permissions", callbackData = CB_ACT_PERMS),
+                        InlineKeyboardButtonDto(if (isBn) "রিফ্রেশ" else "Refresh", callbackData = CB_STATUS),
+                        InlineKeyboardButtonDto(if (isBn) "পারমিশন" else "Permissions", callbackData = CB_ACT_PERMS),
                     ),
                     listOf(
-                        InlineKeyboardButtonDto("Run Diagnostics", callbackData = CB_ACT_DIAG),
-                        InlineKeyboardButtonDto("Task Monitor", callbackData = CB_TASKS),
+                        InlineKeyboardButtonDto(if (isBn) "ডায়াগনস্টিকস" else "Run Diagnostics", callbackData = CB_ACT_DIAG),
+                        InlineKeyboardButtonDto(if (isBn) "টাস্ক মনিটর" else "Task Monitor", callbackData = CB_TASKS),
                     ),
                     listOf(
-                        InlineKeyboardButtonDto("« Main Menu", callbackData = CB_HOME),
+                        InlineKeyboardButtonDto(if (isBn) "« মূল মেনু" else "« Main Menu", callbackData = CB_HOME),
                     ),
                 ),
             ),
@@ -846,10 +1077,11 @@ object TelegramMessageTemplates {
             else ->
                 "Choose the preferred reply language for T.A.R.M.S. Telegram menus and status cards. Command understanding always supports Bangla, Banglish, and English."
         }
+        val currentLabel = if (current == TelegramLanguagePreference.BANGLA) "বর্তমান:" else "Current:"
         val html = """
             <b>$title</b>
             
-            Current: <b>${escapeHtml(current.label)}</b>
+            $currentLabel <b>${escapeHtml(current.label)}</b>
             
             $body
         """.trimIndent()
@@ -867,7 +1099,10 @@ object TelegramMessageTemplates {
                         InlineKeyboardButtonDto(label(TelegramLanguagePreference.BANGLISH, "Banglish"), callbackData = CB_SET_LANG_BANGLISH),
                     ),
                     listOf(
-                        InlineKeyboardButtonDto("« Main Menu", callbackData = CB_HOME),
+                        InlineKeyboardButtonDto(
+                            if (current == TelegramLanguagePreference.BANGLA) "« মূল মেনু" else "« Main Menu",
+                            callbackData = CB_HOME,
+                        ),
                     ),
                 ),
             ),
@@ -892,10 +1127,11 @@ object TelegramMessageTemplates {
             else ->
                 "• <b>Executive</b>: clean branded header + outcome + context\n• <b>Concise</b>: short single-line status result\n• <b>Technical</b>: includes command ID, action code, and translation engine"
         }
+        val currentStyleLabel = if (language == TelegramLanguagePreference.BANGLA) "বর্তমান:" else "Current:"
         val html = """
             <b>$title</b>
             
-            Current: <b>${escapeHtml(current.label)}</b>
+            $currentStyleLabel <b>${escapeHtml(current.label)}</b>
             
             $body
         """.trimIndent()
@@ -910,7 +1146,10 @@ object TelegramMessageTemplates {
                         InlineKeyboardButtonDto(label(TelegramResponseStyle.TECHNICAL, "Technical"), callbackData = CB_SET_STYLE_TECH),
                     ),
                     listOf(
-                        InlineKeyboardButtonDto("« Settings", callbackData = CB_SETTINGS),
+                        InlineKeyboardButtonDto(
+                            if (language == TelegramLanguagePreference.BANGLA) "« সেটিংস" else "« Settings",
+                            callbackData = CB_SETTINGS,
+                        ),
                     ),
                 ),
             ),
@@ -921,17 +1160,15 @@ object TelegramMessageTemplates {
         language: TelegramLanguagePreference,
         responseStyle: TelegramResponseStyle,
     ): TelegramRenderedMessage {
-        val title = when (language) {
-            TelegramLanguagePreference.BANGLA -> "সেটিংস ও পার্সোনালাইজেশন"
-            else -> "Settings &amp; Personalization"
-        }
+        val isBn = language == TelegramLanguagePreference.BANGLA
+        val title = if (isBn) "সেটিংস ও পার্সোনালাইজেশন" else "Settings &amp; Personalization"
         val html = """
             <b>$title</b>
             
-            <b>Language:</b> ${escapeHtml(language.label)}
-            <b>Response Style:</b> ${escapeHtml(responseStyle.label)}
-            <b>Connection:</b> Owner Chat ID + Bot Token (Android Keystore)
-            <b>Visual Theme:</b> In-app Midnight Dark / Daylight Crisp / System &amp; Reduced Motion controls
+            <b>${if (isBn) "ভাষা" else "Language"}:</b> ${escapeHtml(language.label)}
+            <b>${if (isBn) "রেসপন্স স্টাইল" else "Response Style"}:</b> ${escapeHtml(responseStyle.label)}
+            <b>${if (isBn) "সংযোগ" else "Connection"}:</b> Owner Chat ID + Bot Token (Android Keystore)
+            <b>${if (isBn) "ভিজ্যুয়াল থিম" else "Visual Theme"}:</b> In-app Midnight Dark / Daylight Crisp / System &amp; Reduced Motion controls
         """.trimIndent()
         return TelegramRenderedMessage(
             textHtml = html,
@@ -939,15 +1176,15 @@ object TelegramMessageTemplates {
             replyMarkup = InlineKeyboardMarkupDto(
                 inlineKeyboard = listOf(
                     listOf(
-                        InlineKeyboardButtonDto("Language", callbackData = CB_LANG_MENU),
-                        InlineKeyboardButtonDto("Response Style", callbackData = CB_STYLE_MENU),
+                        InlineKeyboardButtonDto(if (isBn) "ভাষা" else "Language", callbackData = CB_LANG_MENU),
+                        InlineKeyboardButtonDto(if (isBn) "রেসপন্স স্টাইল" else "Response Style", callbackData = CB_STYLE_MENU),
                     ),
                     listOf(
-                        InlineKeyboardButtonDto("Permissions", callbackData = CB_ACT_PERMS),
-                        InlineKeyboardButtonDto("Disconnect Bot", callbackData = CB_DISCONNECT_PROMPT),
+                        InlineKeyboardButtonDto(if (isBn) "পারমিশন" else "Permissions", callbackData = CB_ACT_PERMS),
+                        InlineKeyboardButtonDto(if (isBn) "বট বিচ্ছিন্ন করুন" else "Disconnect Bot", callbackData = CB_DISCONNECT_PROMPT),
                     ),
                     listOf(
-                        InlineKeyboardButtonDto("« Main Menu", callbackData = CB_HOME),
+                        InlineKeyboardButtonDto(if (isBn) "« মূল মেনু" else "« Main Menu", callbackData = CB_HOME),
                     ),
                 ),
             ),
@@ -957,10 +1194,8 @@ object TelegramMessageTemplates {
     fun disconnectConfirmation(
         language: TelegramLanguagePreference = TelegramLanguagePreference.AUTO,
     ): TelegramRenderedMessage {
-        val title = when (language) {
-            TelegramLanguagePreference.BANGLA -> "সংযোগ বিচ্ছিন্ন নিশ্চিত করুন"
-            else -> "Confirm Disconnect"
-        }
+        val isBn = language == TelegramLanguagePreference.BANGLA
+        val title = if (isBn) "সংযোগ বিচ্ছিন্ন নিশ্চিত করুন" else "Confirm Disconnect"
         val body = when (language) {
             TelegramLanguagePreference.BANGLA ->
                 "বিচ্ছিন্ন করলে টেলিগ্রাম সেশন স্টেট পরিষ্কার হবে এবং Android অ্যাপ থেকে পুনরায় সংযুক্ত না করা পর্যন্ত পোলিং বন্ধ থাকবে।"
@@ -980,8 +1215,8 @@ object TelegramMessageTemplates {
             replyMarkup = InlineKeyboardMarkupDto(
                 inlineKeyboard = listOf(
                     listOf(
-                        InlineKeyboardButtonDto("Yes, Disconnect", callbackData = CB_DISCONNECT_CONFIRM),
-                        InlineKeyboardButtonDto("Cancel", callbackData = CB_SETTINGS),
+                        InlineKeyboardButtonDto(if (isBn) "হ্যাঁ, বিচ্ছিন্ন করুন" else "Yes, Disconnect", callbackData = CB_DISCONNECT_CONFIRM),
+                        InlineKeyboardButtonDto(if (isBn) "বাতিল" else "Cancel", callbackData = CB_SETTINGS),
                     ),
                 ),
             ),
@@ -1069,14 +1304,17 @@ object TelegramMessageTemplates {
         }
         val safeSnippet = maskSensitivePreview(sanitizedInput, maxLen = 120)
         val safeHint = contextHint?.takeIf { it.isNotBlank() }?.let { sanitizeErrorForUser(it, maxLen = 120) }
-        val html = buildString {
-            append("$frame <b>${escapeHtml(label)}</b>\n")
-            append("<code>[${motionState.progressBar}]</code> <i>${motionState.progressStepLabel}</i>\n")
-            if (safeHint != null) {
-                append("<i>${escapeHtml(safeHint)}</i>\n")
-            }
-            append("<code>${escapeHtml(safeSnippet)}</code>")
-        }.take(TELEGRAM_TEXT_MAX)
+        val html = truncateHtmlSafely(
+            buildString {
+                append("$frame <b>${escapeHtml(label)}</b>\n")
+                append("<code>[${motionState.progressBar}]</code> <i>${motionState.progressStepLabel}</i>\n")
+                if (safeHint != null) {
+                    append("<i>${escapeHtml(safeHint)}</i>\n")
+                }
+                append("<code>${escapeHtml(safeSnippet)}</code>")
+            },
+            TELEGRAM_TEXT_MAX,
+        )
         val plain = buildString {
             append("[$stage] $label [${motionState.progressBar}] ${motionState.progressStepLabel}")
             if (safeHint != null) append(" — $safeHint")
@@ -1116,16 +1354,17 @@ object TelegramMessageTemplates {
             CommandStatus.TRANSLATING -> "PROCESSING"
             CommandStatus.EXECUTING -> "EXECUTING"
         }
+        val isBn = language == TelegramLanguagePreference.BANGLA
         val statusSummary = when (record.status) {
-            CommandStatus.SUCCESS -> "Completed"
-            CommandStatus.WAITING_FOR_PERMISSION -> "Permission required"
-            CommandStatus.FAILED -> "Failed"
-            CommandStatus.UNSUPPORTED -> "Unsupported"
-            CommandStatus.CANCELLED -> "Cancelled"
-            CommandStatus.RECEIVED -> "Received"
-            CommandStatus.VALIDATING -> "Validating"
-            CommandStatus.TRANSLATING -> "Processing"
-            CommandStatus.EXECUTING -> "Executing"
+            CommandStatus.SUCCESS -> if (isBn) "সম্পন্ন" else "Completed"
+            CommandStatus.WAITING_FOR_PERMISSION -> if (isBn) "অনুমতি প্রয়োজন" else "Permission required"
+            CommandStatus.FAILED -> if (isBn) "ব্যর্থ" else "Failed"
+            CommandStatus.UNSUPPORTED -> if (isBn) "অসমর্থিত" else "Unsupported"
+            CommandStatus.CANCELLED -> if (isBn) "বাতিল" else "Cancelled"
+            CommandStatus.RECEIVED -> if (isBn) "গৃহীত" else "Received"
+            CommandStatus.VALIDATING -> if (isBn) "যাচাই চলছে" else "Validating"
+            CommandStatus.TRANSLATING -> if (isBn) "প্রসেসিং" else "Processing"
+            CommandStatus.EXECUTING -> if (isBn) "কার্যকর হচ্ছে" else "Executing"
         }
         val readableAction = record.actionName
             .lowercase(Locale.US)
@@ -1174,10 +1413,10 @@ object TelegramMessageTemplates {
                 append("$symbol <b>$heading</b>\n")
                 append("<code>[${motionState.progressBar}]</code> <i>${motionState.progressStepLabel}</i>\n\n")
                 append("${escapeHtml(safeResultMsg)}\n\n")
-                append("<b>Action:</b> ${escapeHtml(readableAction)} (<code>${escapeHtml(record.actionName)}</code>)\n")
-                append("<b>Status:</b> ${escapeHtml(statusSummary)}")
+                append("<b>${if (isBn) "অ্যাকশন" else "Action"}:</b> ${escapeHtml(readableAction)} (<code>${escapeHtml(record.actionName)}</code>)\n")
+                append("<b>${if (isBn) "অবস্থা" else "Status"}:</b> ${escapeHtml(statusSummary)}")
                 if (codeSuffix.isNotBlank()) append(" · <code>${escapeHtml(record.outcomeCode.orEmpty())}</code>")
-                if (durationText != null) append("\n<b>Duration:</b> <code>$durationText</code>")
+                if (durationText != null) append("\n<b>${if (isBn) "সময়কাল" else "Duration"}:</b> <code>$durationText</code>")
                 if (smartGuidance != null) append("\n\n<i>${escapeHtml(smartGuidance)}</i>")
             }
         }
@@ -1198,11 +1437,11 @@ object TelegramMessageTemplates {
             else -> Unit
         }
         actionRows += listOf(
-            InlineKeyboardButtonDto("Task Monitor", callbackData = CB_TASKS),
-            InlineKeyboardButtonDto("« Menu", callbackData = CB_HOME),
+            InlineKeyboardButtonDto(if (isBn) "টাস্ক মনিটর" else "Task Monitor", callbackData = CB_TASKS),
+            InlineKeyboardButtonDto(if (isBn) "« মেনু" else "« Menu", callbackData = CB_HOME),
         )
         return TelegramRenderedMessage(
-            textHtml = html.take(TELEGRAM_TEXT_MAX),
+            textHtml = truncateHtmlSafely(html, TELEGRAM_TEXT_MAX),
             plainFallback = plain.take(TELEGRAM_TEXT_MAX),
             replyMarkup = InlineKeyboardMarkupDto(inlineKeyboard = actionRows),
         )
@@ -1219,10 +1458,12 @@ object TelegramMessageTemplates {
             completedSteps = progress.currentStepIndex,
             totalSteps = progress.totalSteps,
         )
-        val workflowTitle = progress.workflowName ?: progress.workflowId ?: "Automation Workflow"
+        val workflowTitle = maskSensitivePreview(progress.workflowName ?: progress.workflowId ?: "Automation Workflow", maxLen = 60)
         val detail = buildString {
             append("$workflowTitle (${progress.currentStepIndex}/${progress.totalSteps} steps)")
-            progress.lastError?.takeIf { it.isNotBlank() }?.let { append("\nReason: ${it.take(240)}") }
+            progress.lastError?.takeIf { it.isNotBlank() }?.let {
+                append("\nReason: ${sanitizeErrorForUser(it, maxLen = 220)}")
+            }
         }
         return TelegramBotAnimationEngine.renderStateCard(
             state = state,
@@ -1233,6 +1474,7 @@ object TelegramMessageTemplates {
             progressOverride = stepBar,
             replyMarkup = backToHomeKeyboard(
                 extraRow = listOf(InlineKeyboardButtonDto("Task Monitor", callbackData = CB_TASKS)),
+                language = language,
             ),
         )
     }
@@ -1247,11 +1489,12 @@ object TelegramMessageTemplates {
         reducedMotion: Boolean = false,
     ): TelegramRenderedMessage = TelegramBotAnimationEngine.renderStateCard(
         state = state,
-        detail = "Command: $commandId\nAttempt: $attempt/$maxAttempts\n$detail",
+        detail = "Command: $commandId\nAttempt: $attempt/$maxAttempts\n${sanitizeErrorForUser(detail, maxLen = 220)}",
         language = language,
         reducedMotion = reducedMotion,
         replyMarkup = backToHomeKeyboard(
             extraRow = listOf(InlineKeyboardButtonDto("Diagnostics", callbackData = CB_STATUS)),
+            language = language,
         ),
     )
 
@@ -1261,11 +1504,12 @@ object TelegramMessageTemplates {
         reducedMotion: Boolean = false,
     ): TelegramRenderedMessage = TelegramBotAnimationEngine.renderStateCard(
         state = TelegramBotMotionState.SECURITY_ALERT,
-        detail = reason,
+        detail = sanitizeErrorForUser(reason, maxLen = 220),
         language = language,
         reducedMotion = reducedMotion,
         replyMarkup = backToHomeKeyboard(
             extraRow = listOf(InlineKeyboardButtonDto("System Status", callbackData = CB_STATUS)),
+            language = language,
         ),
     )
 
@@ -1277,23 +1521,29 @@ object TelegramMessageTemplates {
         reducedMotion: Boolean = false,
     ): TelegramRenderedMessage = TelegramBotAnimationEngine.renderStateCard(
         state = state,
-        detail = detail,
+        detail = detail?.takeIf { it.isNotBlank() }?.let { sanitizeErrorForUser(it, maxLen = 220) },
         language = language,
         frameIndex = frameIndex,
         reducedMotion = reducedMotion,
         replyMarkup = if (state == TelegramBotMotionState.CONNECTED || state == TelegramBotMotionState.IDLE) {
-            mainMenuKeyboard()
+            mainMenuKeyboard(language)
         } else {
-            backToHomeKeyboard()
+            backToHomeKeyboard(language = language)
         },
     )
 
     private fun backToHomeKeyboard(
         extraRow: List<InlineKeyboardButtonDto> = emptyList(),
+        language: TelegramLanguagePreference = TelegramLanguagePreference.AUTO,
     ): InlineKeyboardMarkupDto {
         val rows = mutableListOf<List<InlineKeyboardButtonDto>>()
         if (extraRow.isNotEmpty()) rows += extraRow
-        rows += listOf(InlineKeyboardButtonDto("« Main Menu", callbackData = CB_HOME))
+        rows += listOf(
+            InlineKeyboardButtonDto(
+                if (language == TelegramLanguagePreference.BANGLA) "« মূল মেনু" else "« Main Menu",
+                callbackData = CB_HOME,
+            ),
+        )
         return InlineKeyboardMarkupDto(inlineKeyboard = rows)
     }
 }

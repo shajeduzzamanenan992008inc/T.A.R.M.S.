@@ -574,15 +574,18 @@ object TelegramBotAnimationEngine {
         val safeTitle = TelegramMessageTemplates.escapeHtml(state.label(language))
         val safeDesc = TelegramMessageTemplates.escapeHtml(state.description(language))
         val safeDetail = detail?.takeIf { it.isNotBlank() }?.let { TelegramMessageTemplates.escapeHtml(it.take(600)) }
-        val html = buildString {
-            append("$frame <b>$safeTitle</b>\n")
-            append("<code>[$bar]</code> <i>${state.progressStepLabel}</i>\n")
-            append(safeDesc)
-            if (safeDetail != null) {
-                append("\n\n$safeDetail")
-            }
-            append("\n<i>${TelegramMessageTemplates.escapeHtml(TARMSBrandSystem.OFFICIAL_NAME)}</i>")
-        }.take(TelegramMessageTemplates.TELEGRAM_TEXT_MAX)
+        val html = TelegramMessageTemplates.truncateHtmlSafely(
+            buildString {
+                append("$frame <b>$safeTitle</b>\n")
+                append("<code>[$bar]</code> <i>${state.progressStepLabel}</i>\n")
+                append(safeDesc)
+                if (safeDetail != null) {
+                    append("\n\n$safeDetail")
+                }
+                append("\n<i>${TelegramMessageTemplates.escapeHtml(TARMSBrandSystem.OFFICIAL_NAME)}</i>")
+            },
+            TelegramMessageTemplates.TELEGRAM_TEXT_MAX,
+        )
         val plain = buildString {
             append("[${state.name}] ${state.label(language)}\n")
             append("[$bar] ${state.progressStepLabel}\n")
@@ -659,15 +662,22 @@ object TelegramBotAnimationEngine {
     ): String {
         val normalized = commandText.trim().lowercase()
         val domain = when {
-            normalized.contains("youtube") || normalized.contains("open ") || normalized.contains("kholo") -> "app"
-            normalized.contains("flashlight") || normalized.contains("torch") -> "flashlight"
-            normalized.contains("wifi") || normalized.contains("wi-fi") -> "wifi"
-            normalized.contains("bluetooth") -> "bluetooth"
-            normalized.contains("battery") -> "battery"
-            normalized.contains("storage") -> "storage"
-            normalized.contains("volume") || normalized.contains("brightness") -> "device"
+            normalized.contains("youtube") || normalized.contains("open ") || normalized.contains("kholo") ||
+                normalized.contains("খোলো") || normalized.contains("চালু") || normalized.contains("chalao") -> "app"
+            normalized.contains("flashlight") || normalized.contains("torch") ||
+                normalized.contains("টর্চ") || normalized.contains("ফ্ল্যাশলাইট") || normalized.contains("লাইট") ||
+                normalized.contains("jalao") || normalized.contains("jalai") -> "flashlight"
+            normalized.contains("wifi") || normalized.contains("wi-fi") ||
+                normalized.contains("waifai") || normalized.contains("ওয়াইফাই") || normalized.contains("ওয়াইফাই") -> "wifi"
+            normalized.contains("bluetooth") || normalized.contains("ব্লুটুথ") -> "bluetooth"
+            normalized.contains("battery") || normalized.contains("ব্যাটারি") || normalized.contains("চার্জ") -> "battery"
+            normalized.contains("storage") || normalized.contains("স্টোরেজ") || normalized.contains("মেমোরি") -> "storage"
+            normalized.contains("volume") || normalized.contains("brightness") ||
+                normalized.contains("ভলিউম") || normalized.contains("ব্রাইটনেস") ||
+                normalized.contains("barao") || normalized.contains("barai") ||
+                normalized.contains("komao") || normalized.contains("komai") -> "device"
             normalized.contains("call") || normalized.contains("কল") -> "call"
-            normalized.contains("lock") -> "lock"
+            normalized.contains("lock") || normalized.contains("লক") -> "lock"
             else -> "general"
         }
         return when (language) {

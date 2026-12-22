@@ -274,8 +274,8 @@ class TelegramCommandPoller private constructor(
     private val handledCallbackIds = LinkedHashSet<String>()
     private val handledWelcomeUpdateIds = LinkedHashSet<Long>()
     private val progressFingerprints = ConcurrentHashMap<String, String>()
-    private val commandDeliveryStatus = ConcurrentHashMap<String, String>()
-    private val commandRetryAttempts = ConcurrentHashMap<String, Int>()
+    private val commandDeliveryStatus = LinkedHashMap<String, String>(32, 0.75f, true)
+    private val commandRetryAttempts = LinkedHashMap<String, Int>(32, 0.75f, true)
     private var welcomeSentForSessionChat: String? = null
     private var hydrated = false
 
@@ -518,9 +518,14 @@ class TelegramCommandPoller private constructor(
             )
             val body = response.body()
             if (!response.isSuccessful || body == null || !body.ok) {
-                val code = response.code()
+                val rawErrorBody = if (body?.description.isNullOrBlank()) {
+                    runCatching { response.errorBody()?.string()?.take(512) }.getOrNull()
+                } else {
+                    null
+                }
+                val code = body?.errorCode ?: response.code()
                 val retryAfterMs = if (code == 429) {
-                    parseRetryAfterMs(response.headers()["Retry-After"], response.errorBody()?.string(), body)
+                    parseRetryAfterMs(response.headers()["Retry-After"], rawErrorBody, body)
                 } else {
                     null
                 }
@@ -785,46 +790,8 @@ class TelegramCommandPoller private constructor(
         }
 
         val lang = settings.telegramLanguage
-        val progressMessageId = if (enableProgressEdits && isSenderAuthorized) {
-            botMotionStateFlow.value = TelegramBotMotionState.COMMAND_RECEIVED
-            val receivedMsg = TelegramMessageTemplates.commandProgress(
-                stage = CommandStatus.RECEIVED,
-                sanitizedInput = text,
-                language = lang,
-                frameIndex = 0,
-                reducedMotion = reducedMotionForTelegram,
-                contextHint = TelegramBotAnimationEngine.contextAwareProgressHint(text, CommandStatus.RECEIVED, lang),
-            )
-            val progressRes = sendRenderedMessageDetailed(base, token, ownerChatId, receivedMsg, commandId)
-            if (progressRes.delivered && progressRes.messageId != null && progressRes.messageId > 0L) {
-                progressFingerprints[commandId] = TelegramBotAnimationEngine.fingerprint(receivedMsg)
-                botMotionStateFlow.value = TelegramBotMotionState.COMMAND_PROCESSING
-                val processingMsg = TelegramMessageTemplates.commandProgress(
-                    stage = CommandStatus.VALIDATING,
-                    sanitizedInput = text,
-                    language = lang,
-                    frameIndex = 1,
-                    reducedMotion = reducedMotionForTelegram,
-                    contextHint = TelegramBotAnimationEngine.contextAwareProgressHint(text, CommandStatus.VALIDATING, lang),
-                )
-                editProgressIfChanged(base, token, ownerChatId, progressRes.messageId, commandId, processingMsg)
-                botMotionStateFlow.value = TelegramBotMotionState.EXECUTING
-                val execMsg = TelegramMessageTemplates.commandProgress(
-                    stage = CommandStatus.EXECUTING,
-                    sanitizedInput = text,
-                    language = lang,
-                    frameIndex = 2,
-                    reducedMotion = reducedMotionForTelegram,
-                    contextHint = TelegramBotAnimationEngine.contextAwareProgressHint(text, CommandStatus.EXECUTING, lang),
-                )
-                editProgressIfChanged(base, token, ownerChatId, progressRes.messageId, commandId, execMsg)
-                progressRes.messageId
-            } else {
-                null
-            }
-        } else {
-            null
-        }
+        var progressMessageId: Long? = null
+        var progressEditsEmitted = 0
 
         val incoming = IncomingTelegramCommand(
             commandId = commandId,
@@ -841,6 +808,61 @@ class TelegramCommandPoller private constructor(
                 onProcessed = { cmdId, updId ->
                     prefs.recordTelegramProcessedCommand(cmdId, updId)
                 },
+                onStageChanged = if (enableProgressEdits && isSenderAuthorized) {
+                    stage@{ stage ->
+                        when (stage) {
+                            CommandStatus.RECEIVED -> {
+                                botMotionStateFlow.value = TelegramBotMotionState.COMMAND_RECEIVED
+                                val receivedMsg = TelegramMessageTemplates.commandProgress(
+                                    stage = CommandStatus.RECEIVED,
+                                    sanitizedInput = text,
+                                    language = lang,
+                                    frameIndex = 0,
+                                    reducedMotion = reducedMotionForTelegram,
+                                    contextHint = TelegramBotAnimationEngine.contextAwareProgressHint(text, CommandStatus.RECEIVED, lang),
+                                )
+                                val progressRes = sendRenderedMessageDetailed(base, token, ownerChatId, receivedMsg, commandId)
+                                if (progressRes.delivered && progressRes.messageId != null && progressRes.messageId > 0L) {
+                                    progressMessageId = progressRes.messageId
+                                    progressFingerprints[commandId] = TelegramBotAnimationEngine.fingerprint(receivedMsg)
+                                }
+                            }
+                            CommandStatus.VALIDATING -> {
+                                val msgId = progressMessageId ?: return@stage
+                                if (!TelegramBotAnimationEngine.isWithinProgressBudget(progressEditsEmitted + 1)) return@stage
+                                botMotionStateFlow.value = TelegramBotMotionState.COMMAND_PROCESSING
+                                val processingMsg = TelegramMessageTemplates.commandProgress(
+                                    stage = CommandStatus.VALIDATING,
+                                    sanitizedInput = text,
+                                    language = lang,
+                                    frameIndex = 1,
+                                    reducedMotion = reducedMotionForTelegram,
+                                    contextHint = TelegramBotAnimationEngine.contextAwareProgressHint(text, CommandStatus.VALIDATING, lang),
+                                )
+                                editProgressIfChanged(base, token, ownerChatId, msgId, commandId, processingMsg)
+                                progressEditsEmitted++
+                            }
+                            CommandStatus.EXECUTING -> {
+                                val msgId = progressMessageId ?: return@stage
+                                if (!TelegramBotAnimationEngine.isWithinProgressBudget(progressEditsEmitted + 1)) return@stage
+                                botMotionStateFlow.value = TelegramBotMotionState.EXECUTING
+                                val execMsg = TelegramMessageTemplates.commandProgress(
+                                    stage = CommandStatus.EXECUTING,
+                                    sanitizedInput = text,
+                                    language = lang,
+                                    frameIndex = 2,
+                                    reducedMotion = reducedMotionForTelegram,
+                                    contextHint = TelegramBotAnimationEngine.contextAwareProgressHint(text, CommandStatus.EXECUTING, lang),
+                                )
+                                editProgressIfChanged(base, token, ownerChatId, msgId, commandId, execMsg)
+                                progressEditsEmitted++
+                            }
+                            else -> Unit
+                        }
+                    }
+                } else {
+                    null
+                },
                 resultSender = { targetChatId, executedRecord ->
                     recordDeliveryEvent(
                         stage = TelegramDeliveryStage.PIPELINE_RESULT,
@@ -848,21 +870,31 @@ class TelegramCommandPoller private constructor(
                         detail = "${executedRecord.actionName} -> ${executedRecord.status.name}",
                     )
                     botMotionStateFlow.value = TelegramBotAnimationEngine.fromCommandStatus(executedRecord.status)
-                    val rendered = if (voiceTranscript != null) {
-                        TelegramMessageTemplates.voiceCommandResult(
-                            transcript = voiceTranscript,
-                            durationSeconds = voiceDurationSeconds,
-                            record = executedRecord,
-                            style = settings.telegramResponseStyle,
-                            language = lang,
-                            reducedMotion = reducedMotionForTelegram,
-                        )
-                    } else {
-                        TelegramMessageTemplates.commandResult(
-                            record = executedRecord,
-                            style = settings.telegramResponseStyle,
-                            language = lang,
-                            reducedMotion = reducedMotionForTelegram,
+                    val rendered = try {
+                        if (voiceTranscript != null) {
+                            TelegramMessageTemplates.voiceCommandResult(
+                                transcript = voiceTranscript,
+                                durationSeconds = voiceDurationSeconds,
+                                record = executedRecord,
+                                style = settings.telegramResponseStyle,
+                                language = lang,
+                                reducedMotion = reducedMotionForTelegram,
+                            )
+                        } else {
+                            TelegramMessageTemplates.commandResult(
+                                record = executedRecord,
+                                style = settings.telegramResponseStyle,
+                                language = lang,
+                                reducedMotion = reducedMotionForTelegram,
+                            )
+                        }
+                    } catch (c: CancellationException) {
+                        throw c
+                    } catch (_: Exception) {
+                        val fallbackText = TelegramMessageTemplates.sanitizeErrorForUser(executedRecord.resultMessage, maxLen = 600)
+                        TelegramRenderedMessage(
+                            textHtml = TelegramMessageTemplates.escapeHtml("[${executedRecord.status.name}] ${executedRecord.actionName}\n$fallbackText"),
+                            plainFallback = "[${executedRecord.status.name}] ${executedRecord.actionName}\n$fallbackText",
                         )
                     }
                     deliverRenderedReplyWithQueue(
@@ -876,7 +908,10 @@ class TelegramCommandPoller private constructor(
                     )
                 },
                 onResponseError = { cmdId, errorMessage ->
-                    val safeError = securityValidator.redactSecrets(errorMessage)
+                    val safeError = TelegramMessageTemplates.sanitizeErrorForUser(
+                        securityValidator.redactSecrets(errorMessage),
+                        maxLen = 200,
+                    )
                     statusFlow.value = statusFlow.value.copy(
                         repliesFailed = statusFlow.value.repliesFailed + 1,
                         lastReplyError = safeError,
@@ -937,13 +972,14 @@ class TelegramCommandPoller private constructor(
             "/controls" -> TelegramMessageTemplates.androidControls(language)
             "/voice" -> TelegramMessageTemplates.voiceIntelligenceInfo(language)
             "/tasks" -> appendTaskMonitorSummary(
-                TelegramMessageTemplates.taskMonitor(
+                base = TelegramMessageTemplates.taskMonitor(
                     records = commandPipeline.executionHistory.value,
                     pollerStatus = currentStatus,
                     language = language,
-                    deliveryStatusByCommandId = commandDeliveryStatus.toMap(),
-                    retryAttemptsByCommandId = commandRetryAttempts.toMap(),
+                    deliveryStatusByCommandId = snapshotDeliveryStatuses(),
+                    retryAttemptsByCommandId = snapshotRetryAttempts(),
                 ),
+                language = language,
             )
             "/status" -> TelegramMessageTemplates.systemStatus(
                 connected = true,
@@ -951,6 +987,8 @@ class TelegramCommandPoller private constructor(
                 language = language,
                 responseStyle = style,
                 motionState = botMotionStateFlow.value,
+                healthSnapshot = healthSnapshotFlow.value,
+                nowEpochMs = timeProvider.nowEpochMs(),
             )
             "/lang" -> TelegramMessageTemplates.languageMenu(language)
             "/settings" -> TelegramMessageTemplates.settingsMenu(language, style)
@@ -1117,13 +1155,14 @@ class TelegramCommandPoller private constructor(
             TelegramMessageTemplates.CB_CONTROLS -> TelegramMessageTemplates.androidControls(language)
             TelegramMessageTemplates.CB_VOICE -> TelegramMessageTemplates.voiceIntelligenceInfo(language)
             TelegramMessageTemplates.CB_TASKS, TelegramMessageTemplates.CB_HISTORY -> appendTaskMonitorSummary(
-                TelegramMessageTemplates.taskMonitor(
+                base = TelegramMessageTemplates.taskMonitor(
                     records = commandPipeline.executionHistory.value,
                     pollerStatus = currentStatus,
                     language = language,
-                    deliveryStatusByCommandId = commandDeliveryStatus.toMap(),
-                    retryAttemptsByCommandId = commandRetryAttempts.toMap(),
+                    deliveryStatusByCommandId = snapshotDeliveryStatuses(),
+                    retryAttemptsByCommandId = snapshotRetryAttempts(),
                 ),
+                language = language,
             )
             TelegramMessageTemplates.CB_STATUS, TelegramMessageTemplates.CB_DIAG ->
                 TelegramMessageTemplates.systemStatus(
@@ -1132,6 +1171,8 @@ class TelegramCommandPoller private constructor(
                     language = language,
                     responseStyle = style,
                     motionState = botMotionStateFlow.value,
+                    healthSnapshot = healthSnapshotFlow.value,
+                    nowEpochMs = timeProvider.nowEpochMs(),
                 )
             TelegramMessageTemplates.CB_LANG_MENU,
             TelegramMessageTemplates.CB_SET_LANG_AUTO,
@@ -1153,21 +1194,24 @@ class TelegramCommandPoller private constructor(
                 language = language,
                 responseStyle = style,
                 motionState = botMotionStateFlow.value,
+                healthSnapshot = healthSnapshotFlow.value,
+                nowEpochMs = timeProvider.nowEpochMs(),
             )
             else -> {
                 val pageRequest = TelegramMessageTemplates.parseTasksPageCallback(data)
                 if (pageRequest != null) {
                     toast = "Tasks (${pageRequest.second}, page ${pageRequest.first + 1})"
                     appendTaskMonitorSummary(
-                        TelegramMessageTemplates.taskMonitor(
+                        base = TelegramMessageTemplates.taskMonitor(
                             records = commandPipeline.executionHistory.value,
                             pollerStatus = currentStatus,
                             language = language,
-                            deliveryStatusByCommandId = commandDeliveryStatus.toMap(),
-                            retryAttemptsByCommandId = commandRetryAttempts.toMap(),
+                            deliveryStatusByCommandId = snapshotDeliveryStatuses(),
+                            retryAttemptsByCommandId = snapshotRetryAttempts(),
                             page = pageRequest.first,
                             statusFilter = pageRequest.second,
                         ),
+                        language = language,
                     )
                 } else {
                     answerCallback(base, token, cbId, "Unsupported menu action.")
@@ -1189,14 +1233,22 @@ class TelegramCommandPoller private constructor(
         return delivered
     }
 
-    private fun appendTaskMonitorSummary(base: TelegramRenderedMessage): TelegramRenderedMessage {
+    internal fun appendTaskMonitorSummary(
+        base: TelegramRenderedMessage,
+        language: TelegramLanguagePreference = TelegramLanguagePreference.AUTO,
+    ): TelegramRenderedMessage {
         val hub = taskMonitoringHub ?: return base
         if (hub.snapshot.value.tasks.isEmpty()) return base
-        val extraPlain = hub.formatTelegramStatusSummary(maxTasks = 4)
+        val extraPlain = hub.formatTelegramStatusSummary(maxTasks = 4, language = language)
         val extraHtml = TelegramMessageTemplates.escapeHtml(extraPlain)
+        val sectionHeader = if (language == TelegramLanguagePreference.BANGLA) "অর্কেস্ট্রেটেড টাস্ক" else "Orchestrated Tasks"
         return base.copy(
-            textHtml = "${base.textHtml}\n\n<b>Orchestrated Tasks</b>\n$extraHtml",
-            plainFallback = "${base.plainFallback}\n\nOrchestrated Tasks\n$extraPlain",
+            textHtml = TelegramMessageTemplates.truncateHtmlSafely(
+                "${base.textHtml}\n\n<b>$sectionHeader</b>\n$extraHtml",
+                TelegramMessageTemplates.TELEGRAM_TEXT_MAX,
+            ),
+            plainFallback = "${base.plainFallback}\n\n$sectionHeader\n$extraPlain"
+                .take(TelegramMessageTemplates.TELEGRAM_TEXT_MAX),
         )
     }
 
@@ -1267,8 +1319,10 @@ class TelegramCommandPoller private constructor(
         val loader = customWelcomePhotoLoaderForTest ?: welcomePhotoLoader
         val bytes = loader() ?: return false
         if (!TARMSBrandSystem.isWelcomePhotoSizeSafe(bytes.size.toLong())) return false
-        val safeCaption = securityValidator.redactSecrets(rendered.photoCaptionHtml ?: rendered.textHtml)
-            .take(TelegramMessageTemplates.TELEGRAM_CAPTION_MAX)
+        val safeCaption = TelegramMessageTemplates.truncateHtmlSafely(
+            securityValidator.redactSecrets(rendered.photoCaptionHtml ?: rendered.textHtml),
+            TelegramMessageTemplates.TELEGRAM_CAPTION_MAX,
+        )
         val markupJson = rendered.replyMarkup?.let { json.encodeToString(InlineKeyboardMarkupDto.serializer(), it) }
         return try {
             val part = MultipartBody.Part.createFormData(
@@ -1420,13 +1474,13 @@ class TelegramCommandPoller private constructor(
         rendered: TelegramRenderedMessage,
         progressMessageId: Long? = null,
     ) {
-        val edited = if (progressMessageId != null && progressMessageId > 0L) {
-            editRenderedMessage(base, token, targetChatId, progressMessageId, rendered)
-        } else {
-            false
-        }
-        val delivery = if (edited) {
-            TelegramDeliveryResult(delivered = true, httpCode = 200, messageId = progressMessageId)
+        val delivery = if (progressMessageId != null && progressMessageId > 0L) {
+            val editResult = editRenderedMessageDetailed(base, token, targetChatId, progressMessageId, rendered)
+            if (editResult.delivered) {
+                editResult
+            } else {
+                sendRenderedMessageDetailed(base, token, targetChatId, rendered, commandId)
+            }
         } else {
             sendRenderedMessageDetailed(base, token, targetChatId, rendered, commandId)
         }
@@ -1449,8 +1503,12 @@ class TelegramCommandPoller private constructor(
                 apiErrorCode = delivery.apiErrorCode,
             )
         } else {
-            val safeError = securityValidator.redactSecrets(delivery.summary)
+            val safeError = TelegramMessageTemplates.sanitizeErrorForUser(
+                securityValidator.redactSecrets(delivery.summary),
+                maxLen = 200,
+            )
             val now = timeProvider.nowEpochMs()
+            val retryAfterDelayMs = delivery.retryAfterMs?.coerceIn(pollIntervalMs, MAX_RETRY_AFTER_MS) ?: 0L
             recordCommandDeliveryState(commandId, "QUEUED_FOR_RETRY", attempts = 1)
             statusFlow.value = statusFlow.value.copy(
                 repliesFailed = statusFlow.value.repliesFailed + 1,
@@ -1467,7 +1525,7 @@ class TelegramCommandPoller private constructor(
                     lastError = safeError,
                     commandStatus = record.status.name,
                     actionName = record.actionName,
-                    nextRetryEpochMs = now,
+                    nextRetryEpochMs = if (retryAfterDelayMs > 0L && now > 0L) safeAddEpochMs(now, retryAfterDelayMs) else now,
                 ),
             )
             recordDeliveryEvent(
@@ -1481,14 +1539,33 @@ class TelegramCommandPoller private constructor(
     }
 
     private fun recordCommandDeliveryState(commandId: String, status: String, attempts: Int?) {
-        if (commandDeliveryStatus.size >= MAX_TRACKED_COMMAND_DELIVERY_STATES) {
-            commandDeliveryStatus.clear()
-            commandRetryAttempts.clear()
+        synchronized(commandDeliveryStatus) {
+            commandDeliveryStatus[commandId] = status
+            while (commandDeliveryStatus.size > MAX_TRACKED_COMMAND_DELIVERY_STATES) {
+                val oldestKey = commandDeliveryStatus.entries.iterator().next().key
+                commandDeliveryStatus.remove(oldestKey)
+            }
         }
-        commandDeliveryStatus[commandId] = status
         if (attempts != null) {
-            commandRetryAttempts[commandId] = attempts
+            synchronized(commandRetryAttempts) {
+                commandRetryAttempts[commandId] = attempts
+                while (commandRetryAttempts.size > MAX_TRACKED_COMMAND_DELIVERY_STATES) {
+                    val oldestKey = commandRetryAttempts.entries.iterator().next().key
+                    commandRetryAttempts.remove(oldestKey)
+                }
+            }
         }
+    }
+
+    internal fun snapshotDeliveryStatuses(): Map<String, String> =
+        synchronized(commandDeliveryStatus) { commandDeliveryStatus.toMap() }
+
+    internal fun snapshotRetryAttempts(): Map<String, Int> =
+        synchronized(commandRetryAttempts) { commandRetryAttempts.toMap() }
+
+    internal fun safeAddEpochMs(baseEpochMs: Long, deltaMs: Long): Long {
+        if (deltaMs <= 0L) return baseEpochMs
+        return if (baseEpochMs > Long.MAX_VALUE - deltaMs) Long.MAX_VALUE else baseEpochMs + deltaMs
     }
 
     private suspend fun sendRenderedMessage(
@@ -1542,10 +1619,11 @@ class TelegramCommandPoller private constructor(
         if (htmlResult.delivered) return htmlResult
 
         val lowerDesc = htmlResult.apiErrorDescription.orEmpty().lowercase()
-        val isHtmlParseError = htmlResult.httpCode == 400 ||
+        val isHtmlParseError = htmlResult.httpCode == 400 && (
             lowerDesc.contains("can't parse entities") ||
-            lowerDesc.contains("parse") ||
-            lowerDesc.contains("entity")
+                lowerDesc.contains("parse") ||
+                lowerDesc.contains("entity")
+            )
         if (!isHtmlParseError) return htmlResult
 
         recordDeliveryEvent(
@@ -1676,10 +1754,36 @@ class TelegramCommandPoller private constructor(
     private suspend fun savePendingReplies(replies: List<PendingTelegramReply>) {
         if (replies.isEmpty()) {
             prefs.saveTelegramPendingRepliesJson(null)
-        } else {
-            prefs.saveTelegramPendingRepliesJson(json.encodeToString(replies.takeLast(MAX_PENDING_REPLIES)))
+            statusFlow.value = statusFlow.value.copy(pendingRepliesCount = 0)
+            return
         }
-        statusFlow.value = statusFlow.value.copy(pendingRepliesCount = replies.size.coerceAtMost(MAX_PENDING_REPLIES))
+        val evicted = if (replies.size > MAX_PENDING_REPLIES) {
+            replies.dropLast(MAX_PENDING_REPLIES)
+        } else {
+            emptyList()
+        }
+        val retained = replies.takeLast(MAX_PENDING_REPLIES)
+        prefs.saveTelegramPendingRepliesJson(json.encodeToString(retained))
+        if (evicted.isNotEmpty()) {
+            val evictedMsg = "Queue capacity ($MAX_PENDING_REPLIES) reached — evicted ${evicted.size} oldest undelivered reply(ies)."
+            evicted.forEach { dropped ->
+                recordCommandDeliveryState(dropped.id, "PERMANENT_FAILURE", attempts = dropped.attempts)
+                recordDeliveryEvent(
+                    stage = TelegramDeliveryStage.REPLY_PERMANENT_FAILURE,
+                    commandId = dropped.id,
+                    detail = evictedMsg,
+                )
+            }
+            val current = statusFlow.value
+            statusFlow.value = current.copy(
+                pendingRepliesCount = retained.size,
+                permanentReplyFailures = current.permanentReplyFailures + evicted.size,
+                lastReplyError = evictedMsg,
+                lastDeliveryStatus = "PERMANENT_FAILURE",
+            )
+        } else {
+            statusFlow.value = statusFlow.value.copy(pendingRepliesCount = retained.size)
+        }
     }
 
     private suspend fun enqueuePendingReply(reply: PendingTelegramReply) = stateMutex.withLock {
@@ -1724,7 +1828,7 @@ class TelegramCommandPoller private constructor(
                     remaining += item.copy(
                         attempts = nextAttempts,
                         lastError = safeError,
-                        nextRetryEpochMs = if (now > 0L && nextAttempts >= 2) now + backoffMs else 0L,
+                        nextRetryEpochMs = if (now > 0L && nextAttempts >= 2) safeAddEpochMs(now, backoffMs) else 0L,
                     )
                     latestStatus = "RETRY_SCHEDULED"
                     recordCommandDeliveryState(item.id, "RETRY_SCHEDULED", attempts = nextAttempts)

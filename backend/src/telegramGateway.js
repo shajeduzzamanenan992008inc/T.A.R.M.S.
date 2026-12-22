@@ -1517,7 +1517,7 @@ export class TelegramGatewayService {
 }
 
 export class TelegramPoller {
-  constructor({ gatewayService, botToken, intervalMs = 2_000 }) {
+  constructor({ gatewayService, botToken, intervalMs = 2_000, maxBackoffMs = 60_000 }) {
     this.gatewayService = gatewayService;
     this.botToken = botToken;
     this.intervalMs = intervalMs;
@@ -1527,10 +1527,14 @@ export class TelegramPoller {
     this.inFlight = false;
     this.consecutiveFailures = 0;
     this.totalRetries = 0;
-    this.maxBackoffMs = Number(opts.maxBackoffMs || 60_000);
+    this.maxBackoffMs = Number(maxBackoffMs || 60_000);
+    this.startedAtEpochMs = null;
     this.health = {
       state: 'OFFLINE',
+      startedAtEpochMs: null,
+      continuousRuntimeMs: 0,
       lastSuccessfulPollEpochMs: null,
+      lastSuccessfulDeliveryEpochMs: null,
       consecutiveFailures: 0,
       totalRetries: 0,
       lastError: null,
@@ -1538,7 +1542,13 @@ export class TelegramPoller {
   }
 
   getHealth() {
-    return { ...this.health };
+    const runtimeMs = this.startedAtEpochMs != null
+      ? Math.max(0, Date.now() - this.startedAtEpochMs)
+      : 0;
+    return {
+      ...this.health,
+      continuousRuntimeMs: runtimeMs,
+    };
   }
 
   computeBackoffMs(attempt, jitterFn = Math.random) {
@@ -1553,13 +1563,17 @@ export class TelegramPoller {
   start() {
     if (this.running || !this.botToken) return;
     this.running = true;
+    this.startedAtEpochMs = Date.now();
     this.health.state = 'CONNECTING';
+    this.health.startedAtEpochMs = this.startedAtEpochMs;
     this.scheduleNext(0);
   }
 
   stop() {
     this.running = false;
+    this.startedAtEpochMs = null;
     this.health.state = 'OFFLINE';
+    this.health.startedAtEpochMs = null;
     if (this.timer) {
       clearTimeout(this.timer);
       this.timer = null;
@@ -1577,7 +1591,7 @@ export class TelegramPoller {
         `getUpdates?offset=${this.offset}&timeout=15&allowed_updates=${encodeURIComponent(JSON.stringify(['message', 'callback_query']))}`,
       );
       if (!res.ok || !res.json?.ok || !Array.isArray(res.json.result)) {
-        const status = Number(res.status || res.json?.error_code || 0);
+        const status = Number(res.json?.error_code || res.status || 0);
         if (status === 401 || status === 403) {
           this.health = {
             ...this.health,

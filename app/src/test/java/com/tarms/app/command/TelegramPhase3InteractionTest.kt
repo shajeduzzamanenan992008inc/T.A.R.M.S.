@@ -478,4 +478,218 @@ class TelegramPhase3InteractionTest {
         assertTrue("expected 429/rate-limit error, got: $lastErr", lastErr.contains("429") || lastErr.contains("Too Many Requests", ignoreCase = true))
         assertEquals(0L, TelegramBotAnimationEngine.effectiveFrameIntervalMs(TelegramBotMotionState.EXECUTING, reducedMotion = true))
     }
+
+    // 13. HTML-safe truncation preserves balanced tags and strips partial entities
+    @Test
+    fun truncateHtmlSafelyBalancesTagsAndNeverSplitsEntities() {
+        val sample = "<b>Title</b> <code>long text &amp; more text here</code> <i>tail</i>"
+        val cutAtTag = TelegramMessageTemplates.truncateHtmlSafely(sample, 22)
+        assertTrue(cutAtTag.length <= 22)
+        assertFalse("Cut left unclosed '<': $cutAtTag", cutAtTag.endsWith("<") || cutAtTag.contains("<c") && !cutAtTag.contains("<code>"))
+        assertFalse("Cut left dangling entity: $cutAtTag", cutAtTag.contains(Regex("&[a-z]*$")))
+
+        val nested = "<b>Header <code>" + "x".repeat(100) + "</code></b>"
+        val truncated = TelegramMessageTemplates.truncateHtmlSafely(nested, 40)
+        assertTrue(truncated.length <= 40)
+        assertTrue("Expected closed </code>: $truncated", truncated.endsWith("</code></b>"))
+        assertEquals(nested, TelegramMessageTemplates.truncateHtmlSafely(nested, 500))
+    }
+
+    // 14. Truthful progress lifecycle: rejected/prohibited command never emits EXECUTING
+    @Test
+    fun prohibitedCommandNeverEmitsExecutingProgressEdit() = runTest {
+        seedConnected()
+        val (poller, _) = buildPoller(object : AndroidActionExecutor {
+            override suspend fun execute(action: CommandAction) =
+                ExecutionOutcome(CommandStatus.SUCCESS, "Should not run")
+        })
+        poller.enableProgressEdits = true
+
+        server.enqueue(
+            MockResponse().setBody(
+                """{"ok":true,"result":[{"update_id":401,"message":{"message_id":11,"chat":{"id":555123456,"type":"private"},"from":{"id":555123456},"text":"read my sms inbox"}}]}""",
+            ),
+        )
+        server.enqueue(MockResponse().setBody("""{"ok":true,"result":{"message_id":77,"chat":{"id":555123456,"type":"private"}}}""")) // RECEIVED
+        server.enqueue(MockResponse().setBody("""{"ok":true,"result":{"message_id":77,"chat":{"id":555123456,"type":"private"}}}""")) // VALIDATING
+        server.enqueue(MockResponse().setBody("""{"ok":true,"result":{"message_id":77,"chat":{"id":555123456,"type":"private"}}}""")) // FINAL (UNSUPPORTED)
+
+        assertTrue(poller.pollOnce().succeeded)
+        val bodies = (0 until server.requestCount).map { server.takeRequest(2, TimeUnit.SECONDS)!!.body.readUtf8() }
+        assertTrue("Expected 4 requests (getUpdates, RECEIVED, VALIDATING, FINAL), got ${bodies.size}", bodies.size == 4)
+        assertFalse("Rejected command must not falsely emit EXECUTING", bodies.any { it.contains("Executing authorized action") })
+        assertTrue("Expected UNSUPPORTED in final reply", bodies.last().contains("UNSUPPORTED"))
+    }
+
+    // 15. Non-parse HTTP 400 does not trigger wasted plain-text fallback
+    @Test
+    fun nonParseHttp400SkipsRedundantPlainTextFallback() = runTest {
+        seedConnected()
+        val (poller, _) = buildPoller(object : AndroidActionExecutor {
+            override suspend fun execute(action: CommandAction) =
+                ExecutionOutcome(CommandStatus.SUCCESS, "Battery 75%.")
+        })
+        server.enqueue(
+            MockResponse().setBody(
+                """{"ok":true,"result":[{"update_id":501,"message":{"message_id":12,"chat":{"id":555123456,"type":"private"},"from":{"id":555123456},"text":"battery status"}}]}""",
+            ),
+        )
+        server.enqueue(
+            MockResponse().setResponseCode(400)
+                .setBody("""{"ok":false,"error_code":400,"description":"Bad Request: chat not found"}"""),
+        )
+        poller.pollOnce()
+        assertEquals(2, server.requestCount) // getUpdates + single failed sendMessage (no wasted fallback)
+        assertEquals(1, poller.status.value.pendingRepliesCount)
+    }
+
+    // 16. TaskMonitoringHub masks sensitive titles & supports EN/BN/Banglish
+    @Test
+    fun taskMonitoringHubMasksSensitiveTitlesAndLocalizesSummaries() {
+        val hub = TaskMonitoringHub(advancingClock)
+        hub.registerTask(
+            taskId = "t-1",
+            title = "call 01712345678 token=topSecretValue",
+            source = TaskSource.TELEGRAM,
+            initialState = MonitoredTaskState.FAILED,
+        )
+        hub.updateProgress(
+            taskId = "t-1",
+            state = MonitoredTaskState.FAILED,
+            failureExplanation = "java.lang.RuntimeException: boom token=leak123\n\tat com.tarms.A.run(A.kt:1)",
+        )
+        val bnSummary = hub.formatTelegramStatusSummary(language = TelegramLanguagePreference.BANGLA)
+        assertTrue(bnSummary.contains("টাস্ক মনিটর"))
+        assertFalse(bnSummary.contains("01712345678"))
+        assertFalse(bnSummary.contains("topSecretValue"))
+        assertFalse(bnSummary.contains("leak123"))
+        assertFalse(bnSummary.contains("A.kt:1"))
+        assertTrue(bnSummary.contains("••••"))
+
+        val bnVoice = hub.formatVoiceStatusSummary(language = TelegramLanguagePreference.BANGLA)
+        assertTrue(bnVoice.contains("ব্যর্থ"))
+        val banglishVoice = hub.formatVoiceStatusSummary(language = TelegramLanguagePreference.BANGLISH)
+        assertTrue(banglishVoice.contains("failed"))
+    }
+
+    // 17. botLifecycleCard preserves language & status/error cards sanitize secrets
+    @Test
+    fun lifecycleStatusAndSecurityCardsPreserveLanguageAndSanitizeErrors() {
+        val bnCard = TelegramMessageTemplates.botLifecycleCard(
+            state = TelegramBotMotionState.CONNECTED,
+            language = TelegramLanguagePreference.BANGLA,
+        )
+        val bnButtons = bnCard.replyMarkup!!.inlineKeyboard.flatten().map { it.text }
+        assertTrue("Expected localized Bangla menu button", bnButtons.any { it.contains("ডিভাইস কন্ট্রোল") })
+        assertTrue("Branded button must stay intact", bnButtons.contains("◈ AI COMMAND CENTER"))
+
+        val rawError = "java.io.IOException: /bot$testToken/getUpdates\n\tat net.Client.call(Client.kt:42)"
+        val statusCard = TelegramMessageTemplates.systemStatus(
+            connected = true,
+            pollerStatus = PollerStatus(lastPollError = rawError, lastReplyError = rawError),
+            language = TelegramLanguagePreference.BANGLA,
+            responseStyle = TelegramResponseStyle.EXECUTIVE,
+        )
+        assertTrue(statusCard.textHtml.contains("সিস্টেম স্ট্যাটাস"))
+        assertFalse(statusCard.textHtml.contains(testToken))
+        assertFalse(statusCard.textHtml.contains("Client.kt:42"))
+
+        val secCard = TelegramMessageTemplates.securityAlertCard(rawError, TelegramLanguagePreference.BANGLISH)
+        assertFalse(secCard.textHtml.contains(testToken))
+        assertFalse(secCard.textHtml.contains("IOException"))
+
+        val autoCard = TelegramMessageTemplates.automationStatusCard(
+            AutomationExecutionProgress(
+                workflowId = "wf-1",
+                workflowName = "Morning token=abcSecret",
+                currentStepIndex = 1,
+                totalSteps = 3,
+                state = AutomationRunState.FAILED,
+                lastError = rawError,
+            ),
+            language = TelegramLanguagePreference.BANGLA,
+        )
+        assertFalse(autoCard.textHtml.contains("abcSecret"))
+        assertFalse(autoCard.textHtml.contains(testToken))
+
+        val bnVoiceResult = TelegramMessageTemplates.voiceCommandResult(
+            transcript = "battery status",
+            durationSeconds = 3,
+            record = record("v1", "CHECK_BATTERY", "battery status", CommandStatus.SUCCESS, "85%"),
+            style = TelegramResponseStyle.EXECUTIVE,
+            language = TelegramLanguagePreference.BANGLA,
+        )
+        assertTrue(bnVoiceResult.textHtml.contains("ভয়েস কমান্ড"))
+        assertTrue(bnVoiceResult.textHtml.contains("ট্রান্সক্রিপ্ট"))
+    }
+
+    // 18. Context-aware progress hints recognize Bangla/Banglish keywords
+    @Test
+    fun contextAwareProgressHintsRecognizeBanglaAndBanglishKeywords() {
+        val bnTorch = TelegramBotAnimationEngine.contextAwareProgressHint("টর্চ জ্বালাও", CommandStatus.RECEIVED, TelegramLanguagePreference.BANGLA)
+        assertTrue("Expected flashlight hint, got: $bnTorch", bnTorch.contains("ফ্ল্যাশলাইট"))
+
+        val bnWifi = TelegramBotAnimationEngine.contextAwareProgressHint("waifai chalu koro", CommandStatus.RECEIVED, TelegramLanguagePreference.BANGLISH)
+        assertTrue("Expected settings hint, got: $bnWifi", bnWifi.contains("Settings"))
+
+        val bnBattery = TelegramBotAnimationEngine.contextAwareProgressHint("ব্যাটারি চেক", CommandStatus.EXECUTING, TelegramLanguagePreference.BANGLA)
+        assertTrue("Expected device info hint, got: $bnBattery", bnBattery.contains("ডিভাইস"))
+    }
+
+    // 19. UI rendering exception inside onStageChanged never breaks command execution
+    @Test
+    fun uiStageCallbackFailureNeverBreaksCommandExecution() = runTest {
+        val pipeline = CommandPipeline(
+            translator = LocalNaturalLanguageCommandTranslator(),
+            validator = CommandValidator(securityValidator),
+            executor = object : AndroidActionExecutor {
+                override suspend fun execute(action: CommandAction) =
+                    ExecutionOutcome(CommandStatus.SUCCESS, "Battery 91%.")
+            },
+            securityValidator = securityValidator,
+            timeProvider = advancingClock,
+        )
+        val rec = pipeline.process(
+            command = IncomingTelegramCommand(
+                commandId = "ui-err-1",
+                telegramUpdateId = 601L,
+                senderChatId = ownerChatId,
+                text = "battery status",
+                receivedAtEpochMs = clockMs.get(),
+            ),
+            authorizedChatId = ownerChatId,
+            isTelegramConnected = true,
+            onStageChanged = { throw IllegalStateException("Simulated UI render crash") },
+        )
+        assertEquals(CommandStatus.SUCCESS, rec.status)
+        assertEquals("Battery 91%.", rec.resultMessage)
+    }
+
+    // 20. HTTP 429 on sendMessage sets future nextRetryEpochMs instead of immediate retry
+    @Test
+    fun sendMessage429HonorsRetryAfterBeforeRetrying() = runTest {
+        seedConnected()
+        val (poller, _) = buildPoller(object : AndroidActionExecutor {
+            override suspend fun execute(action: CommandAction) =
+                ExecutionOutcome(CommandStatus.SUCCESS, "Battery 80%.")
+        })
+        server.enqueue(
+            MockResponse().setBody(
+                """{"ok":true,"result":[{"update_id":701,"message":{"message_id":14,"chat":{"id":555123456,"type":"private"},"from":{"id":555123456},"text":"battery status"}}]}""",
+            ),
+        )
+        server.enqueue(
+            MockResponse().setResponseCode(429)
+                .setHeader("Retry-After", "10")
+                .setBody("""{"ok":false,"error_code":429,"description":"Too Many Requests","parameters":{"retry_after":10}}"""),
+        )
+        poller.pollOnce()
+        assertEquals(1, poller.status.value.pendingRepliesCount)
+
+        // Immediately polling again must NOT retry the 429-delayed reply yet!
+        server.enqueue(MockResponse().setBody("""{"ok":true,"result":[]}"""))
+        poller.pollOnce()
+        assertEquals(3, server.requestCount) // getUpdates(701), 429 sendMessage, getUpdates([]) — no premature retry!
+        assertEquals(1, poller.status.value.pendingRepliesCount)
+    }
 }

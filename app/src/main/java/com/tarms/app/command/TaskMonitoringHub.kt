@@ -1,6 +1,7 @@
 package com.tarms.app.command
 
 import com.tarms.app.core.common.TimeProvider
+import com.tarms.app.domain.model.TelegramLanguagePreference
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -147,29 +148,80 @@ class TaskMonitoringHub @Inject constructor(
         }
     }
 
-    fun formatTelegramStatusSummary(maxTasks: Int = 5): String {
+    fun formatTelegramStatusSummary(
+        maxTasks: Int = 5,
+        language: TelegramLanguagePreference = TelegramLanguagePreference.AUTO,
+    ): String {
         val snap = snapshotFlow.value
-        val header = "T.A.R.M.S. Task Monitor — Active: ${snap.activeCount} | Done: ${snap.completedCount} | Failed: ${snap.failedCount} | Cancelled: ${snap.cancelledCount}"
-        if (snap.tasks.isEmpty()) return "$header\nNo tasks recorded yet."
+        val header = when (language) {
+            TelegramLanguagePreference.BANGLA ->
+                "T.A.R.M.S. টাস্ক মনিটর — সক্রিয়: ${snap.activeCount} | সম্পন্ন: ${snap.completedCount} | ব্যর্থ: ${snap.failedCount} | বাতিল: ${snap.cancelledCount}"
+            TelegramLanguagePreference.BANGLISH ->
+                "T.A.R.M.S. Task Monitor — Active: ${snap.activeCount} | Done: ${snap.completedCount} | Failed: ${snap.failedCount} | Cancelled: ${snap.cancelledCount}"
+            else ->
+                "T.A.R.M.S. Task Monitor — Active: ${snap.activeCount} | Done: ${snap.completedCount} | Failed: ${snap.failedCount} | Cancelled: ${snap.cancelledCount}"
+        }
+        if (snap.tasks.isEmpty()) {
+            val emptyLine = when (language) {
+                TelegramLanguagePreference.BANGLA -> "এখনো কোনো টাস্ক রেকর্ড হয়নি।"
+                TelegramLanguagePreference.BANGLISH -> "Ekhono kono task record hoyni."
+                else -> "No tasks recorded yet."
+            }
+            return "$header\n$emptyLine"
+        }
         val lines = snap.tasks.take(maxTasks).map { task ->
+            val safeTitle = TelegramMessageTemplates.maskSensitivePreview(task.title, maxLen = 60)
             val stepText = if (task.totalSteps > 1) " [${task.completedSteps}/${task.totalSteps}]" else ""
-            val durationText = if (task.isTerminal) " (${task.durationMs}ms)" else ""
-            "• [${task.state.label}] ${task.title}$stepText$durationText"
+            val durationText = if (task.isTerminal) {
+                TelegramMessageTemplates.formatDurationMs(task.durationMs)?.let { " ($it)" }.orEmpty()
+            } else {
+                ""
+            }
+            val reasonSuffix = if (task.state == MonitoredTaskState.FAILED && !task.failureExplanation.isNullOrBlank()) {
+                " — ${TelegramMessageTemplates.sanitizeErrorForUser(task.failureExplanation, maxLen = 80)}"
+            } else {
+                ""
+            }
+            "• [${task.state.label}] $safeTitle$stepText$durationText$reasonSuffix"
         }
         return (listOf(header) + lines).joinToString("\n")
     }
 
-    fun formatVoiceStatusSummary(): String {
+    fun formatVoiceStatusSummary(
+        language: TelegramLanguagePreference = TelegramLanguagePreference.AUTO,
+    ): String {
         val snap = snapshotFlow.value
-        return when {
-            snap.runningCount > 0 ->
-                "${snap.runningCount} task currently running. ${snap.completedCount} completed, ${snap.failedCount} failed."
-            snap.awaitingConfirmationCount > 0 ->
-                "${snap.awaitingConfirmationCount} task waiting for your confirmation."
-            snap.tasks.isEmpty() ->
-                "No active tasks right now."
-            else ->
-                "${snap.completedCount} tasks completed, ${snap.failedCount} failed, and ${snap.cancelledCount} cancelled."
+        return when (language) {
+            TelegramLanguagePreference.BANGLA -> when {
+                snap.runningCount > 0 ->
+                    "${snap.runningCount} টি টাস্ক এখন চলছে। ${snap.completedCount} টি সম্পন্ন, ${snap.failedCount} টি ব্যর্থ।"
+                snap.awaitingConfirmationCount > 0 ->
+                    "${snap.awaitingConfirmationCount} টি টাস্ক আপনার নিশ্চিতকরণের অপেক্ষায় আছে।"
+                snap.tasks.isEmpty() ->
+                    "এই মুহূর্তে কোনো সক্রিয় টাস্ক নেই।"
+                else ->
+                    "${snap.completedCount} টি টাস্ক সম্পন্ন, ${snap.failedCount} টি ব্যর্থ এবং ${snap.cancelledCount} টি বাতিল।"
+            }
+            TelegramLanguagePreference.BANGLISH -> when {
+                snap.runningCount > 0 ->
+                    "${snap.runningCount} ti task ekhon cholche. ${snap.completedCount} complete, ${snap.failedCount} failed."
+                snap.awaitingConfirmationCount > 0 ->
+                    "${snap.awaitingConfirmationCount} ti task apnar confirmation-er opekkhay ase."
+                snap.tasks.isEmpty() ->
+                    "Ei muhurte kono active task nei."
+                else ->
+                    "${snap.completedCount} task complete, ${snap.failedCount} failed ar ${snap.cancelledCount} cancelled."
+            }
+            else -> when {
+                snap.runningCount > 0 ->
+                    "${snap.runningCount} task currently running. ${snap.completedCount} completed, ${snap.failedCount} failed."
+                snap.awaitingConfirmationCount > 0 ->
+                    "${snap.awaitingConfirmationCount} task waiting for your confirmation."
+                snap.tasks.isEmpty() ->
+                    "No active tasks right now."
+                else ->
+                    "${snap.completedCount} tasks completed, ${snap.failedCount} failed, and ${snap.cancelledCount} cancelled."
+            }
         }
     }
 

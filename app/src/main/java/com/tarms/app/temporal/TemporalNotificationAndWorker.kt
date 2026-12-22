@@ -331,6 +331,19 @@ class TemporalSystemEventReceiver : BroadcastReceiver() {
                     activeZone = ZoneId.systemDefault(),
                     action = action,
                 )
+                if (action == Intent.ACTION_BOOT_COMPLETED) {
+                    runCatching {
+                        val entryPoint = dagger.hilt.android.EntryPointAccessors.fromApplication(
+                            appContext,
+                            com.tarms.app.work.TelegramAvailabilityRecoveryWorker.RecoveryEntryPoint::class.java,
+                        )
+                        val repo = entryPoint.telegramConnectionRepository()
+                        val status = repo.initializeFromStorage()
+                        if (status is com.tarms.app.domain.model.TelegramConnectionStatus.Connected) {
+                            com.tarms.app.work.TarmsWorkScheduler(appContext).updateTelegramRecoverySchedule(true)
+                        }
+                    }
+                }
             } finally {
                 pendingResult.finish()
             }

@@ -10,6 +10,7 @@ import dagger.hilt.EntryPoint
 import dagger.hilt.InstallIn
 import dagger.hilt.android.EntryPointAccessors
 import dagger.hilt.components.SingletonComponent
+import kotlinx.coroutines.flow.first
 
 /**
  * Play-policy-compliant deferred recovery worker for continuous Telegram availability.
@@ -42,7 +43,7 @@ class TelegramAvailabilityRecoveryWorker(
             val repo = entryPoint.telegramConnectionRepository()
             val poller = entryPoint.telegramCommandPoller()
             repo.initializeFromStorage()
-            if (repo.connectionState.value is TelegramConnectionStatus.Connected) {
+            if (repo.connectionState.first() is TelegramConnectionStatus.Connected) {
                 poller.onNetworkConnectivityChanged(true)
                 poller.pollOnce()
                 poller.start()

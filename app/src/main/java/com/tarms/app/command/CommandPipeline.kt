@@ -70,10 +70,20 @@ class CommandPipeline @Inject constructor(
         responseSender: (suspend (chatId: String, message: String) -> Unit)? = null,
         resultSender: (suspend (chatId: String, record: CommandExecutionRecord) -> Unit)? = null,
         onResponseError: ((commandId: String, errorMessage: String) -> Unit)? = null,
+        onStageChanged: (suspend (CommandStatus) -> Unit)? = null,
     ): CommandExecutionRecord {
         val statusHistory = mutableListOf<CommandStatus>()
-        fun transition(status: CommandStatus) {
+        suspend fun transition(status: CommandStatus) {
             statusHistory += status
+            if (onStageChanged != null) {
+                try {
+                    onStageChanged(status)
+                } catch (c: CancellationException) {
+                    throw c
+                } catch (_: Exception) {
+                    // UI/progress rendering failures must never fail or interrupt command execution.
+                }
+            }
         }
 
         // 1. RECEIVED
