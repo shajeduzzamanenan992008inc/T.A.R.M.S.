@@ -27,8 +27,8 @@
 </p>
 <p>
   <img src="https://img.shields.io/badge/SECURITY-Android%20Keystore%20%7C%20AES--256--GCM%20%7C%20ECDSA-8A7CFF?style=for-the-badge&labelColor=0B1630" alt="Security: Android Keystore, AES-256-GCM and ECDSA" />
-  <img src="https://img.shields.io/badge/ANDROID%20TESTS-116%20passing-3DDC84?style=for-the-badge&labelColor=0B1630" alt="116 Android tests passing across 22 suites" />
-  <img src="https://img.shields.io/badge/BACKEND%20TESTS-14%20passing-3DDC84?style=for-the-badge&labelColor=0B1630" alt="14 backend integration tests passing" />
+  <img src="https://img.shields.io/badge/ANDROID%20TESTS-340%20passing-3DDC84?style=for-the-badge&labelColor=0B1630" alt="340 Android tests passing across 62 suites" />
+  <img src="https://img.shields.io/badge/BACKEND%20TESTS-20%20passing-3DDC84?style=for-the-badge&labelColor=0B1630" alt="20 backend integration tests passing" />
   <img src="https://img.shields.io/badge/RELEASE-1.0.0-5CF2FF?style=for-the-badge&labelColor=0B1630" alt="Release 1.0.0" />
 </p>
 
@@ -67,8 +67,8 @@
     <td align="center"><h3>17</h3><sub>documented Android<br />application screens</sub></td>
     <td align="center"><h3>15</h3><sub>documented Telegram<br />bot commands</sub></td>
     <td align="center"><h3>3</h3><sub>numbered animated<br />architecture / lifecycle flows</sub></td>
-    <td align="center"><h3>116</h3><sub>Android tests<br />(22 suites verified)</sub></td>
-    <td align="center"><h3>14</h3><sub>backend integration<br />tests verified</sub></td>
+    <td align="center"><h3>340</h3><sub>Android tests<br />(62 suites verified)</sub></td>
+    <td align="center"><h3>20</h3><sub>backend integration<br />tests verified</sub></td>
   </tr>
 </table>
 
@@ -211,6 +211,9 @@ T.A.R.M.S. is designed for transparent support: a device owner accepts the Priva
 | **Telegram operations** | `/start`, `/help`, `/menu`, `/devices`, `/status`, `/device_info`, `/diagnostics`, `/session`, `/revoke`, `/uninstall`, `/commands`, `/alerts`, `/security`, `/reports`, `/groups`, plus single-use `cb_<nonce>` inline callbacks and allowlisted command queue. |
 | **Backend persistence** | SQLite WAL mode, migrations `001`–`003`, `VACUUM INTO` verified backups, and `PRAGMA integrity_check`. |
 | **Operational logging** | Structured JSON logs with secret redaction. |
+| **Unified AI orchestration** | `UnifiedAiOrchestrator`, `GoalPlanningEngine` (v2 DAG/cycles/dedup/replan/checkpoints), `AutomationWorkflowEngine` (v2 — 5 templates, pause/resume, timeouts, durable `DataStoreWorkflowCheckpointStore`), `ConversationContextTracker` (v2 — session isolation, TTL, pronoun follow-ups, conflict detection), `TaskMonitoringHub`, and `FailureRecoveryEngine` (10 categories, high-impact retry blocking) — all strictly on top of the single `CommandPipeline`. |
+| **Voice & multilingual** | On-device `SpeechRecognitionEngine`, `TextToSpeechEngine`, `VoiceIntelligenceController`, Telegram voice receiver (owner-gated, STT disabled by default), plus English/বাংলা/Banglish/mixed understanding. |
+| **Release verification** | Debug lint `0` Fatal / `0` Errors / `0` Hints (`44` benign/frozen warnings); unsigned R8 APK & AAB verified; Mini App verifier pass; public release certificate fingerprints registered for `enanorg-s` (`docs/final/FINAL-PROJECT-CERTIFICATION.md`). |
 
 <p align="center"><img src="./assets/divider.svg" alt="" width="100%" /></p>
 

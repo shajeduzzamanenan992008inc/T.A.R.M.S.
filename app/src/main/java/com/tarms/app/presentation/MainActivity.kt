@@ -12,6 +12,7 @@ import androidx.compose.material3.windowsizeclass.ExperimentalMaterial3WindowSiz
 import androidx.compose.material3.windowsizeclass.calculateWindowSizeClass
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -92,7 +93,7 @@ class MainActivity : FragmentActivity() {
             val authState by authSessionEventBus.state.collectAsStateWithLifecycle()
             val windowSizeClass = calculateWindowSizeClass(this)
             val coroutineScope = rememberCoroutineScope()
-            var navigationGeneration by remember { mutableStateOf(0) }
+            var navigationGeneration by remember { mutableIntStateOf(0) }
             var startDestination by remember { mutableStateOf<TarmsRoute>(TarmsRoute.Splash) }
 
             TarmsTheme(themePreference = themePref) {

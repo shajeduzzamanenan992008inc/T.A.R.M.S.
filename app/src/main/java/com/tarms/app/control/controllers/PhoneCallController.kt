@@ -5,7 +5,7 @@ import android.annotation.SuppressLint
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
-import android.net.Uri
+import androidx.core.net.toUri
 import android.os.Build
 import android.telecom.TelecomManager
 import androidx.core.content.ContextCompat
@@ -88,12 +88,8 @@ class PhoneCallController @Inject constructor(
             PackageManager.PERMISSION_GRANTED
 
     fun hasAnswerPhoneCallsPermission(): Boolean =
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-            ContextCompat.checkSelfPermission(context, Manifest.permission.ANSWER_PHONE_CALLS) ==
-                PackageManager.PERMISSION_GRANTED
-        } else {
-            false
-        }
+        ContextCompat.checkSelfPermission(context, Manifest.permission.ANSWER_PHONE_CALLS) ==
+            PackageManager.PERMISSION_GRANTED
 
     fun onCallPhonePermissionResult(granted: Boolean) {
         val actual = granted && hasCallPhonePermission()
@@ -129,7 +125,7 @@ class PhoneCallController @Inject constructor(
                 message = "Invalid phone number '$rawNumber'. Use 3–15 digits with an optional leading '+' (USSD codes with * or # are blocked).",
             )
 
-        val telUri = Uri.parse("tel:$sanitized")
+        val telUri = "tel:$sanitized".toUri()
         if (hasCallPhonePermission()) {
             val callIntent = Intent(Intent.ACTION_CALL, telUri)
                 .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
@@ -196,7 +192,7 @@ class PhoneCallController @Inject constructor(
                     message = "Invalid phone number '$rawNumber'.",
                 )
         }
-        val intent = Intent(Intent.ACTION_DIAL, Uri.parse("tel:$sanitized"))
+        val intent = Intent(Intent.ACTION_DIAL, "tel:$sanitized".toUri())
             .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         return if (runCatching { context.startActivity(intent) }.isSuccess) {
             val msg = if (sanitized.isBlank()) "Opened Phone dialer." else "Opened Phone dialer with $sanitized."

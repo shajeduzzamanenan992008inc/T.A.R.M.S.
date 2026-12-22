@@ -8,7 +8,7 @@ import android.media.AudioFormat
 import android.media.AudioRecord
 import android.media.MediaPlayer
 import android.media.MediaRecorder
-import android.net.Uri
+import androidx.core.net.toUri
 import androidx.core.content.ContextCompat
 import androidx.core.content.FileProvider
 import com.tarms.app.core.common.TimeProvider
@@ -299,7 +299,7 @@ class MicrophoneRecorderManager @Inject constructor(
             stopRecording()
         }
         val rawUri = mutableState.value.lastClipUri ?: return
-        val uri = runCatching { Uri.parse(rawUri) }.getOrNull() ?: return
+        val uri = runCatching { rawUri.toUri() }.getOrNull() ?: return
 
         stopPlayback()
         try {
@@ -351,7 +351,7 @@ class MicrophoneRecorderManager @Inject constructor(
 
     fun buildShareClipIntent(): Intent? {
         val rawUri = mutableState.value.lastClipUri ?: return null
-        val uri = runCatching { Uri.parse(rawUri) }.getOrNull() ?: return null
+        val uri = runCatching { rawUri.toUri() }.getOrNull() ?: return null
         return Intent(Intent.ACTION_SEND).apply {
             type = "audio/wav"
             putExtra(Intent.EXTRA_STREAM, uri)

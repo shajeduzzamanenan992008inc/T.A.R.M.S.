@@ -223,6 +223,7 @@ class PermissionAndExecutorRobolectricTest {
 
         composeRule.onNodeWithTag("permissions_request_write_settings_button").performScrollTo().performClick()
         composeRule.onNodeWithTag("permissions_request_accessibility_button").performScrollTo().performClick()
+        composeRule.onNodeWithTag("accessibility_disclosure_agree_button").performClick()
         composeRule.onNodeWithTag("permissions_request_device_admin_button").performScrollTo().performClick()
         composeRule.onNodeWithTag("permissions_open_app_settings_button").performScrollTo().performClick()
         composeRule.onNodeWithTag("permission_item_media_projection").performScrollTo().assertIsDisplayed()

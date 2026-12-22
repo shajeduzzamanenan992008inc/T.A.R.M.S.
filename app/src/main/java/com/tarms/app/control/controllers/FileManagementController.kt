@@ -3,6 +3,7 @@ package com.tarms.app.control.controllers
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
+import androidx.core.net.toUri
 import android.provider.OpenableColumns
 import androidx.datastore.core.DataStore
 import androidx.datastore.preferences.core.Preferences
@@ -130,7 +131,7 @@ class AndroidFileManagementController internal constructor(
         mutex.withLock {
             runCatching {
                 context.contentResolver.releasePersistableUriPermission(
-                    Uri.parse(uriString),
+                    uriString.toUri(),
                     Intent.FLAG_GRANT_READ_URI_PERMISSION,
                 )
             }
@@ -147,7 +148,7 @@ class AndroidFileManagementController internal constructor(
             current.forEach { entry ->
                 runCatching {
                     context.contentResolver.releasePersistableUriPermission(
-                        Uri.parse(entry.uriString),
+                        entry.uriString.toUri(),
                         Intent.FLAG_GRANT_READ_URI_PERMISSION,
                     )
                 }
@@ -172,7 +173,7 @@ class AndroidFileManagementController internal constructor(
             ZipOutputStream(outStream).use { zip ->
                 val buffer = ByteArray(8192)
                 for (entry in entries) {
-                    val uri = Uri.parse(entry.uriString)
+                    val uri = entry.uriString.toUri()
                     val input = context.contentResolver.openInputStream(uri) ?: continue
                     val safeName = sanitizeZipEntryName(entry.displayName, usedNames)
                     zip.putNextEntry(ZipEntry(safeName))

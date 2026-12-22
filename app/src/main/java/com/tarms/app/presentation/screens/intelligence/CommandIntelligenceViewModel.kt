@@ -6,6 +6,7 @@ import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.net.Uri
+import androidx.core.net.toUri
 import android.provider.Settings
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.ViewModel
@@ -23,6 +24,7 @@ import com.tarms.app.control.controllers.PhoneCallController
 import com.tarms.app.control.controllers.PhoneCallState
 import com.tarms.app.control.controllers.ScreenSessionController
 import com.tarms.app.control.controllers.SystemSettingsController
+import com.tarms.app.command.TelegramCommandPoller
 import com.tarms.app.control.delivery.TelegramCommandCoordinator
 import com.tarms.app.control.delivery.TelegramListenerState
 import com.tarms.app.control.dispatch.AndroidActionDispatcher
@@ -37,7 +39,14 @@ import com.tarms.app.control.registry.RegisteredActionSpec
 import com.tarms.app.core.common.AppResult
 import com.tarms.app.core.common.TimeProvider
 import com.tarms.app.domain.repository.PairingRepository
+import com.tarms.app.command.AutomationWorkflowEngine
+import com.tarms.app.command.DataStoreWorkflowCheckpointStore
+import com.tarms.app.command.FailureRecoveryEngine
+import com.tarms.app.command.TaskMonitoringHub
+import com.tarms.app.command.TaskSource
 import com.tarms.app.intelligence.CommandLanguageHint
+import com.tarms.app.intelligence.ConversationContextTracker
+import com.tarms.app.intelligence.UnifiedAiOrchestrator
 import com.tarms.app.service.ScreenShareController
 import com.tarms.app.temporal.TemporalActionController
 import com.tarms.app.temporal.TemporalConversationContext
@@ -107,6 +116,7 @@ class CommandIntelligenceViewModel @Inject constructor(
     private val screenController: ScreenSessionController,
     private val screenShareController: ScreenShareController,
     private val pairingRepository: PairingRepository,
+    private val telegramCommandPoller: TelegramCommandPoller,
     private val telegramCommandCoordinator: TelegramCommandCoordinator,
     private val voiceController: VoiceIntelligenceController,
     private val temporalController: TemporalActionController,
@@ -115,6 +125,12 @@ class CommandIntelligenceViewModel @Inject constructor(
     private val microphoneRecorderManager: MicrophoneRecorderManager,
     private val phoneCallController: PhoneCallController,
     private val timeProvider: TimeProvider,
+    private val orchestrator: UnifiedAiOrchestrator,
+    private val workflowEngine: AutomationWorkflowEngine,
+    private val workflowCheckpointStore: DataStoreWorkflowCheckpointStore,
+    private val contextTracker: ConversationContextTracker,
+    private val taskMonitoringHub: TaskMonitoringHub,
+    private val failureRecoveryEngine: FailureRecoveryEngine,
 ) : ViewModel() {
 
     private val commandInputState = MutableStateFlow("")
@@ -123,6 +139,38 @@ class CommandIntelligenceViewModel @Inject constructor(
     private val noticeState = MutableStateFlow<String?>(null)
     private val capabilityState = MutableStateFlow(readCapabilitiesSnapshot())
     private val notificationPermState = MutableStateFlow(temporalController.hasNotificationPermission())
+    private val memoryRefreshTick = MutableStateFlow(0L)
+
+    val orchestrationState: StateFlow<OrchestrationUiState> = combine(
+        orchestrator.activePlan,
+        orchestrator.lastResult,
+        workflowEngine.workflows,
+        workflowEngine.progress,
+        combine(
+            taskMonitoringHub.snapshot,
+            failureRecoveryEngine.recoveryHistory,
+            memoryRefreshTick,
+        ) { taskSnap, recovery, _ ->
+            Triple(taskSnap, recovery, contextTracker.inspectMemory())
+        },
+    ) { plan, lastOrch, workflows, wfProgress, triple ->
+        OrchestrationUiState(
+            activePlan = plan,
+            lastSummary = lastOrch?.summary,
+            workflows = workflows,
+            workflowProgress = wfProgress,
+            taskSnapshot = triple.first,
+            recoveryHistory = triple.second,
+            memorySnapshot = triple.third,
+        )
+    }.stateIn(
+        scope = viewModelScope,
+        started = SharingStarted.WhileSubscribed(5_000),
+        initialValue = OrchestrationUiState(
+            workflows = workflowEngine.workflows.value,
+            memorySnapshot = contextTracker.inspectMemory(),
+        ),
+    )
 
     init {
         voiceController.attachHost(
@@ -137,6 +185,10 @@ class CommandIntelligenceViewModel @Inject constructor(
             },
         )
         voiceController.updateMicPermission(hasMicPermission())
+        workflowEngine.checkpointStore = workflowCheckpointStore
+        viewModelScope.launch {
+            workflowCheckpointStore.hydrate()
+        }
     }
 
     private val baseFlow = combine(
@@ -315,7 +367,17 @@ class CommandIntelligenceViewModel @Inject constructor(
         viewModelScope.launch {
             runningState.value = true
             try {
-                val count = telegramCommandCoordinator.pollDirectTelegramOnce()
+                val count = if (telegramCommandPoller.status.value.isListening) {
+                    val result = telegramCommandPoller.pollOnce()
+                    if (!result.succeeded && result.error != null) {
+                        noticeState.value = "Telegram refresh failed: ${result.error}"
+                        capabilityState.value = readCapabilitiesSnapshot()
+                        return@launch
+                    }
+                    result.processedCount
+                } else {
+                    telegramCommandCoordinator.pollDirectTelegramOnce()
+                }
                 noticeState.value = if (count > 0) {
                     "Polled Telegram and processed $count command update(s)."
                 } else {
@@ -618,8 +680,94 @@ class CommandIntelligenceViewModel @Inject constructor(
         accessibilityController.openAccessibilitySettingsIntent()
 
     fun openWriteSettingsIntent(packageName: String): Intent =
-        Intent(Settings.ACTION_MANAGE_WRITE_SETTINGS, Uri.parse("package:$packageName"))
+        Intent(Settings.ACTION_MANAGE_WRITE_SETTINGS, "package:$packageName".toUri())
             .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+
+    // --- Phase 2 Unified Orchestration Controls ---
+
+    fun previewGoal(goalText: String) {
+        orchestrator.previewPlan(goalText)
+    }
+
+    fun runGoal(goalText: String) {
+        viewModelScope.launch {
+            val result = orchestrator.orchestrate(
+                rawText = goalText,
+                source = TaskSource.GOAL_PLAN,
+                authorizedChatId = LOCAL_OWNER_CHAT_ID,
+            )
+            noticeState.value = result.summary
+            memoryRefreshTick.value = timeProvider.nowEpochMs()
+            capabilityState.value = readCapabilitiesSnapshot()
+        }
+    }
+
+    fun cancelGoal() {
+        orchestrator.requestCancel()
+        noticeState.value = "Cancellation requested for active goal/workflow."
+    }
+
+    fun runWorkflow(workflowId: String) {
+        viewModelScope.launch {
+            val result = workflowEngine.runWorkflow(
+                workflowId = workflowId,
+                authorizedChatId = LOCAL_OWNER_CHAT_ID,
+            )
+            noticeState.value = result.lastError ?: "${result.workflowName.orEmpty()}: ${result.state.name}"
+            memoryRefreshTick.value = timeProvider.nowEpochMs()
+            capabilityState.value = readCapabilitiesSnapshot()
+        }
+    }
+
+    fun setWorkflowEnabled(workflowId: String, enabled: Boolean) {
+        workflowEngine.setWorkflowEnabled(workflowId, enabled)
+    }
+
+    fun pauseWorkflow() {
+        workflowEngine.requestPause()
+        noticeState.value = "Pause requested; checkpoint will be saved after current step."
+    }
+
+    fun resumeWorkflow() {
+        viewModelScope.launch {
+            val result = workflowEngine.resumeFromCheckpoint(authorizedChatId = LOCAL_OWNER_CHAT_ID)
+            noticeState.value = result.lastError ?: "Resumed workflow: ${result.state.name}"
+            memoryRefreshTick.value = timeProvider.nowEpochMs()
+        }
+    }
+
+    fun cancelWorkflow() {
+        workflowEngine.requestCancel()
+        noticeState.value = "Workflow cancellation requested."
+    }
+
+    fun setMemoryEnabled(enabled: Boolean) {
+        contextTracker.setMemoryEnabled(enabled)
+        memoryRefreshTick.value = timeProvider.nowEpochMs()
+        noticeState.value = if (enabled) {
+            "Short-term command context memory enabled."
+        } else {
+            "Short-term command context memory disabled and cleared."
+        }
+    }
+
+    fun clearSessionMemory() {
+        contextTracker.clear()
+        memoryRefreshTick.value = timeProvider.nowEpochMs()
+        noticeState.value = "Cleared short-term command context memory."
+    }
+
+    fun clearRecoveryHistory() {
+        failureRecoveryEngine.clearHistory()
+    }
+
+    fun clearCompletedTasks() {
+        taskMonitoringHub.clearCompleted()
+    }
+
+    private companion object {
+        const val LOCAL_OWNER_CHAT_ID = "local-owner"
+    }
 
     private fun readCapabilitiesSnapshot(): ControlCapabilityRefresh {
         deviceCaptureManager.refreshPermissions()

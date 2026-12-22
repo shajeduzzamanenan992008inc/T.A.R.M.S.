@@ -131,6 +131,13 @@ object NetworkAndConfigModule {
 
     @Provides
     @Singleton
+    fun provideTelegramVoiceTranscriberConfig(): com.tarms.app.command.TelegramVoiceTranscriberConfig =
+        com.tarms.app.command.TelegramVoiceTranscriberConfig(
+            enabled = false,
+        )
+
+    @Provides
+    @Singleton
     fun provideJson(): Json = Json {
         ignoreUnknownKeys = true
         encodeDefaults = true
@@ -377,6 +384,12 @@ abstract class BindingsModule {
     abstract fun bindCloudCommandIntelligenceProvider(
         impl: OkHttpCloudIntelligenceProvider,
     ): CloudCommandIntelligenceProvider
+
+    @Binds
+    @Singleton
+    abstract fun bindTelegramVoiceTranscriber(
+        impl: com.tarms.app.command.OkHttpTelegramVoiceTranscriber,
+    ): com.tarms.app.command.TelegramVoiceTranscriber
 
     @Binds
     @Singleton

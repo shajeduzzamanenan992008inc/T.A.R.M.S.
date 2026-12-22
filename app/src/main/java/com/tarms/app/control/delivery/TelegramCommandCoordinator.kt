@@ -190,9 +190,12 @@ class TelegramCommandCoordinator @Inject constructor(
             if (text.isEmpty()) continue
 
             val incomingChatId = msg.chat.id.toString()
+            if (!isAuthorizedDirectSender(msg, creds.chatId)) {
+                continue
+            }
             val cleanText = stripOptionalNlPrefix(text)
 
-            if (incomingChatId == creds.chatId && isHelpSlashCommand(text)) {
+            if (isHelpSlashCommand(text)) {
                 sendSafeReply(
                     base = base,
                     botToken = creds.botToken,
@@ -214,15 +217,13 @@ class TelegramCommandCoordinator @Inject constructor(
             )
             processed++
 
-            if (incomingChatId == creds.chatId) {
-                sendSafeReply(
-                    base = base,
-                    botToken = creds.botToken,
-                    chatId = creds.chatId,
-                    replyToMessageId = msg.messageId.takeIf { it > 0L },
-                    text = formatTelegramReply(result),
-                )
-            }
+            sendSafeReply(
+                base = base,
+                botToken = creds.botToken,
+                chatId = creds.chatId,
+                replyToMessageId = msg.messageId.takeIf { it > 0L },
+                text = formatTelegramReply(result),
+            )
         }
 
         listenerStateFlow.update {
@@ -237,6 +238,27 @@ class TelegramCommandCoordinator @Inject constructor(
             )
         }
         processed
+    }
+
+    internal fun isAuthorizedDirectSender(
+        msg: com.tarms.app.networking.dto.TelegramMessageDto,
+        expectedOwnerChatId: String,
+    ): Boolean {
+        val chatType = msg.chat.type.trim().lowercase()
+        if (chatType.isNotEmpty() && chatType != "private") return false
+        if (!constantTimeEquals(msg.chat.id.toString(), expectedOwnerChatId)) return false
+        val from = msg.from ?: return true
+        return constantTimeEquals(from.id.toString(), expectedOwnerChatId)
+    }
+
+    private fun constantTimeEquals(a: String, b: String): Boolean {
+        val left = a.trim()
+        val right = b.trim()
+        if (left.isEmpty() || right.isEmpty()) return false
+        return java.security.MessageDigest.isEqual(
+            left.toByteArray(Charsets.UTF_8),
+            right.toByteArray(Charsets.UTF_8),
+        )
     }
 
     suspend fun processBackendCommands(commands: List<RemoteCommandDto>) {

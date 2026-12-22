@@ -143,18 +143,37 @@ class CommandPipeline @Inject constructor(
             return rejectedRecord
         }
 
-        // 3. UNIFIED HYBRID LANGUAGE DETECTION + TRANSLATION + CONTEXT + OPTIONAL CLOUD FALLBACK
-        transition(CommandStatus.TRANSLATING)
-        val lidResult = languageIdentifier.identify(command.text)
-        val understanding = translator.translateWithLanguage(command.text, lidResult)
-        val offlineTranslated = understanding.translatedCommand
-
-        val contextResolved = if (shouldTryContextFollowUp(offlineTranslated)) {
-            contextTracker.resolveFollowUp(command.text, offlineTranslated)
-        } else {
-            null
+        // 2b. ATOMIC IN-FLIGHT RESERVATION (prevents concurrent duplicate commandId/updateId races)
+        if (!validator.reserveInFlight(command.commandId, command.telegramUpdateId)) {
+            transition(CommandStatus.CANCELLED)
+            val dupRecord = CommandExecutionRecord(
+                commandId = command.commandId,
+                telegramUpdateId = command.telegramUpdateId,
+                chatIdMasked = maskedChat,
+                sanitizedCommandText = safeText,
+                actionName = "DUPLICATE",
+                status = CommandStatus.CANCELLED,
+                resultMessage = "Duplicate concurrent command ignored to prevent repeat execution.",
+                statusHistory = statusHistory.toList(),
+                timestampEpochMs = timeProvider.nowEpochMs(),
+            )
+            appendRecord(dupRecord)
+            return dupRecord
         }
-        val localCandidate = contextResolved ?: offlineTranslated
+
+        try {
+            // 3. UNIFIED HYBRID LANGUAGE DETECTION + TRANSLATION + CONTEXT + OPTIONAL CLOUD FALLBACK
+            transition(CommandStatus.TRANSLATING)
+            val lidResult = languageIdentifier.identify(command.text)
+            val understanding = translator.translateWithLanguage(command.text, lidResult)
+            val offlineTranslated = understanding.translatedCommand
+
+            val contextResolved = if (shouldTryContextFollowUp(offlineTranslated)) {
+                contextTracker.resolveFollowUp(command.text, offlineTranslated)
+            } else {
+                null
+            }
+            val localCandidate = contextResolved ?: offlineTranslated
 
         var translationSource = when {
             contextResolved != null -> "offline-context-v4"
@@ -324,6 +343,9 @@ class CommandPipeline @Inject constructor(
         }
 
         return record
+        } finally {
+            validator.releaseInFlight(command.commandId, command.telegramUpdateId)
+        }
     }
 
     fun hydrateProcessedIds(commandIds: Collection<String>, updateIds: Collection<Long>) {

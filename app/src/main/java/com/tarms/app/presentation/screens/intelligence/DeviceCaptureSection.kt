@@ -2,7 +2,7 @@ package com.tarms.app.presentation.screens.intelligence
 
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
-import android.net.Uri
+import androidx.core.net.toUri
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
@@ -91,7 +91,7 @@ fun DeviceCaptureSection(
         } else {
             withContext(Dispatchers.IO) {
                 runCatching {
-                    val uri = Uri.parse(rawUri)
+                    val uri = rawUri.toUri()
                     context.contentResolver.openInputStream(uri)?.use { stream ->
                         val options = BitmapFactory.Options().apply { inSampleSize = 4 }
                         BitmapFactory.decodeStream(stream, null, options)

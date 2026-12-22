@@ -7,7 +7,7 @@ import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.media.AudioManager
-import android.net.Uri
+import androidx.core.net.toUri
 import android.net.wifi.WifiManager
 import android.os.Build
 import android.provider.Settings
@@ -298,7 +298,7 @@ class AndroidSystemSettingsController internal constructor(
         if (!canWriteSystemSettings()) {
             val manageIntent = Intent(
                 Settings.ACTION_MANAGE_WRITE_SETTINGS,
-                Uri.parse("package:${context.packageName}"),
+                "package:${context.packageName}".toUri(),
             )
             val opened = startActivitySafe(manageIntent) || startActivitySafe(Intent(Settings.ACTION_DISPLAY_SETTINGS))
             return ActionExecutionResult(
@@ -364,7 +364,7 @@ class AndroidSystemSettingsController internal constructor(
         if (!canWriteSystemSettings()) {
             val manageIntent = Intent(
                 Settings.ACTION_MANAGE_WRITE_SETTINGS,
-                Uri.parse("package:${context.packageName}"),
+                "package:${context.packageName}".toUri(),
             )
             startActivitySafe(manageIntent)
             return ActionExecutionResult(

@@ -113,13 +113,42 @@ data class TelegramVoiceDto(
 )
 
 @Serializable
+data class TelegramAudioDto(
+    @SerialName("file_id")
+    val fileId: String = "",
+    @SerialName("file_unique_id")
+    val fileUniqueId: String = "",
+    val duration: Int = 0,
+    @SerialName("mime_type")
+    val mimeType: String? = null,
+    @SerialName("file_name")
+    val fileName: String? = null,
+    @SerialName("file_size")
+    val fileSize: Long? = null,
+)
+
+@Serializable
+data class TelegramFileDto(
+    @SerialName("file_id")
+    val fileId: String = "",
+    @SerialName("file_unique_id")
+    val fileUniqueId: String = "",
+    @SerialName("file_size")
+    val fileSize: Long? = null,
+    @SerialName("file_path")
+    val filePath: String? = null,
+)
+
+@Serializable
 data class TelegramMessageDto(
     @SerialName("message_id")
     val messageId: Long = 0L,
     val chat: TelegramChatDto = TelegramChatDto(),
     val from: TelegramUserDto? = null,
     val text: String? = null,
+    val caption: String? = null,
     val voice: TelegramVoiceDto? = null,
+    val audio: TelegramAudioDto? = null,
     val date: Long = 0L,
 )
 

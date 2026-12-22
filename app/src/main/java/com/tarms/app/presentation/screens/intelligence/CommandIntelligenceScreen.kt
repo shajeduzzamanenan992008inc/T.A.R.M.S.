@@ -5,7 +5,7 @@ import android.app.Activity
 import android.content.Context
 import android.content.Intent
 import android.media.projection.MediaProjectionManager
-import android.net.Uri
+import androidx.core.net.toUri
 import android.os.Build
 import android.provider.ContactsContract
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -420,7 +420,7 @@ fun CommandIntelligenceScreen(
         },
         onDialPhone = {
             val sanitized = phoneInput.filter { it.isDigit() || it == '+' || it == '*' || it == '#' }
-            val intent = Intent(Intent.ACTION_DIAL, Uri.parse("tel:$sanitized"))
+            val intent = Intent(Intent.ACTION_DIAL, "tel:$sanitized".toUri())
                 .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
             runCatching { context.startActivity(intent) }
                 .onSuccess {
@@ -434,7 +434,7 @@ fun CommandIntelligenceScreen(
         },
         onComposeSms = {
             val sanitized = phoneInput.filter { it.isDigit() || it == '+' }
-            val intent = Intent(Intent.ACTION_SENDTO, Uri.parse("smsto:$sanitized")).apply {
+            val intent = Intent(Intent.ACTION_SENDTO, "smsto:$sanitized".toUri()).apply {
                 if (smsBodyInput.isNotBlank()) putExtra("sms_body", smsBodyInput)
                 addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
             }
@@ -486,13 +486,21 @@ fun CommandIntelligenceScreen(
             callPhonePermissionLauncher.launch(Manifest.permission.CALL_PHONE)
         },
         onRequestEndCallPermission = {
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                answerPhoneCallsPermissionLauncher.launch(Manifest.permission.ANSWER_PHONE_CALLS)
-            } else {
-                commStatus = "Ending calls programmatically requires Android 9 (API 28) or higher."
-                commIsError = true
-            }
+            answerPhoneCallsPermissionLauncher.launch(Manifest.permission.ANSWER_PHONE_CALLS)
         },
+        orchestrationState = viewModel.orchestrationState.collectAsStateWithLifecycle().value,
+        onPreviewGoal = viewModel::previewGoal,
+        onRunGoal = viewModel::runGoal,
+        onCancelGoal = viewModel::cancelGoal,
+        onRunWorkflow = viewModel::runWorkflow,
+        onToggleWorkflow = viewModel::setWorkflowEnabled,
+        onPauseWorkflow = viewModel::pauseWorkflow,
+        onResumeWorkflow = viewModel::resumeWorkflow,
+        onCancelWorkflow = viewModel::cancelWorkflow,
+        onToggleMemory = viewModel::setMemoryEnabled,
+        onClearMemory = viewModel::clearSessionMemory,
+        onClearRecoveryHistory = viewModel::clearRecoveryHistory,
+        onClearCompletedTasks = viewModel::clearCompletedTasks,
     )
 }
 
@@ -556,6 +564,19 @@ fun CommandIntelligenceContent(
     onEndCall: () -> Unit = {},
     onRequestCallPermission: () -> Unit = {},
     onRequestEndCallPermission: () -> Unit = {},
+    orchestrationState: OrchestrationUiState = OrchestrationUiState(),
+    onPreviewGoal: (String) -> Unit = {},
+    onRunGoal: (String) -> Unit = {},
+    onCancelGoal: () -> Unit = {},
+    onRunWorkflow: (String) -> Unit = {},
+    onToggleWorkflow: (String, Boolean) -> Unit = { _, _ -> },
+    onPauseWorkflow: () -> Unit = {},
+    onResumeWorkflow: () -> Unit = {},
+    onCancelWorkflow: () -> Unit = {},
+    onToggleMemory: (Boolean) -> Unit = {},
+    onClearMemory: () -> Unit = {},
+    onClearRecoveryHistory: () -> Unit = {},
+    onClearCompletedTasks: () -> Unit = {},
 ) {
     Scaffold(
         topBar = {
@@ -1044,6 +1065,22 @@ fun CommandIntelligenceContent(
                     }
                 }
             }
+
+            UnifiedOrchestrationSection(
+                state = orchestrationState,
+                onPreviewGoal = onPreviewGoal,
+                onRunGoal = onRunGoal,
+                onCancelGoal = onCancelGoal,
+                onRunWorkflow = onRunWorkflow,
+                onToggleWorkflow = onToggleWorkflow,
+                onPauseWorkflow = onPauseWorkflow,
+                onResumeWorkflow = onResumeWorkflow,
+                onCancelWorkflow = onCancelWorkflow,
+                onToggleMemory = onToggleMemory,
+                onClearMemory = onClearMemory,
+                onClearRecoveryHistory = onClearRecoveryHistory,
+                onClearCompletedTasks = onClearCompletedTasks,
+            )
 
             Spacer(modifier = Modifier.height(12.dp))
         }

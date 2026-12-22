@@ -208,6 +208,10 @@ class TarmsPreferencesDataSource internal constructor(
         prefs[KEY_TG_PENDING_REPLIES_JSON]
     }
 
+    val workflowCheckpointJsonFlow: Flow<String?> = dataStore.data.map { prefs ->
+        prefs[KEY_WORKFLOW_CHECKPOINT_JSON]
+    }
+
     suspend fun setThemePreference(preference: ThemePreference) {
         dataStore.edit { it[KEY_THEME] = preference.name }
     }
@@ -441,6 +445,16 @@ class TarmsPreferencesDataSource internal constructor(
         }
     }
 
+    suspend fun saveWorkflowCheckpointJson(serialized: String?) {
+        dataStore.edit { prefs ->
+            if (serialized.isNullOrBlank()) {
+                prefs.remove(KEY_WORKFLOW_CHECKPOINT_JSON)
+            } else {
+                prefs[KEY_WORKFLOW_CHECKPOINT_JSON] = serialized
+            }
+        }
+    }
+
     private companion object {
         val KEY_THEME = stringPreferencesKey("theme_preference")
         val KEY_SESSION_TIMEOUT_MIN = intPreferencesKey("session_timeout_min")
@@ -484,5 +498,6 @@ class TarmsPreferencesDataSource internal constructor(
         val KEY_ANIMATION_INTENSITY = stringPreferencesKey("animation_intensity")
         val KEY_REDUCED_MOTION = booleanPreferencesKey("reduced_motion_enabled")
         val KEY_TG_NOTIFICATIONS_ENABLED = booleanPreferencesKey("tg_notifications_enabled")
+        val KEY_WORKFLOW_CHECKPOINT_JSON = stringPreferencesKey("workflow_checkpoint_json")
     }
 }

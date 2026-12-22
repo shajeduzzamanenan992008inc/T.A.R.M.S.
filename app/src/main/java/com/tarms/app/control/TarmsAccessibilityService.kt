@@ -106,8 +106,15 @@ class TarmsAccessibilityService : AccessibilityService() {
                         val reason = when (errorCode) {
                             ERROR_TAKE_SCREENSHOT_INTERVAL_TIME_SHORT -> "Please wait a moment before taking another screenshot."
                             ERROR_TAKE_SCREENSHOT_NO_ACCESSIBILITY_ACCESS -> "Re-enable T.A.R.M.S. Accessibility Service to allow screenshots."
-                            ERROR_TAKE_SCREENSHOT_SECURE_WINDOW -> "Blocked by a secure/protected window (FLAG_SECURE)."
-                            else -> "Android screenshot failed (code $errorCode)."
+                            else -> {
+                                if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.TIRAMISU &&
+                                    errorCode == ERROR_TAKE_SCREENSHOT_SECURE_WINDOW
+                                ) {
+                                    "Blocked by a secure/protected window (FLAG_SECURE)."
+                                } else {
+                                    "Android screenshot failed (code $errorCode)."
+                                }
+                            }
                         }
                         onResult(Result.failure(IllegalStateException(reason)))
                     }

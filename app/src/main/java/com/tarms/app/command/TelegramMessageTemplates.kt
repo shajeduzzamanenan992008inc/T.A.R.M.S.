@@ -252,11 +252,11 @@ object TelegramMessageTemplates {
     fun voiceIntelligenceInfo(language: TelegramLanguagePreference): TelegramRenderedMessage {
         val detail = when (language) {
             TelegramLanguagePreference.BANGLA ->
-                "T.A.R.M.S. Android অ্যাপে থাকা <b>Voice Intelligence</b> স্ক্রিনে বাংলা, Banglish ও English স্পিচ-টু-কমান্ড এবং TTS চালু আছে। টেলিগ্রাম ভয়েস মেসেজ সরাসরি গ্রহণ করা যায়, তবে নিরাপদ ওফলাইন অডিও ট্রান্সক্রিপশন মডেল এই বিল্ডে যুক্ত না থাকায় টেলিগ্রামে ভয়েস নোট পাঠালে স্পষ্টভাবে জানানো হবে এবং কোনো গোপন রেকর্ডিং করা হবে না।"
+                "T.A.R.M.S. Android অ্যাপে থাকা <b>Voice Intelligence</b> স্ক্রিনে বাংলা, Banglish ও English স্পিচ-টু-কমান্ড এবং TTS চালু আছে। টেলিগ্রাম ভয়েস নোট ও অডিও মেসেজ এখন রিসিভারের মাধ্যমে গৃহীত হয় — caption দিয়ে সরাসরি কমান্ড পাঠানো যাবে, আর নিরাপদ HTTPS transcription endpoint কনফিগার থাকলে স্বয়ংক্রিয়ভাবে ভয়েস নোট ট্রান্সক্রাইব হয়ে কমান্ড এক্সিকিউট হবে।"
             TelegramLanguagePreference.BANGLISH ->
-                "T.A.R.M.S. Android app-er <b>Voice Intelligence</b> screen-e Bangla, Banglish o English speech command ebong TTS active ase. Telegram voice note receive korle honest notice deya hobe — kono hidden recording ba fake transcription kora hoy na."
+                "T.A.R.M.S. Android app-er <b>Voice Intelligence</b> screen-e Bangla, Banglish o English speech command ebong TTS active ase. Telegram voice note o audio message ekhon receiver diye receive hoy — caption dile shorasori command chole, ar HTTPS transcription endpoint configured thakle voice transcribe hoye execute hoy."
             else ->
-                "The Android app includes full <b>Voice Intelligence</b> (Bangla / Banglish / English SpeechRecognizer + TTS) routed into the same command pipeline. Incoming Telegram voice notes are safely acknowledged without covert recording or fake offline transcription."
+                "The Android app includes full <b>Voice Intelligence</b> (Bangla / Banglish / English SpeechRecognizer + TTS). Incoming Telegram voice notes and audio messages are handled by the owner-gated voice receiver: voice captions execute directly, and voice audio is transcribed via your configured HTTPS Whisper-compatible endpoint (or acknowledged honestly when disabled)."
         }
         val html = """
             <b>${TARMSBrandSystem.Symbols.VOICE} Voice Intelligence</b>
@@ -291,6 +291,48 @@ object TelegramMessageTemplates {
             replyMarkup = backToHomeKeyboard(extraRow = listOf(
                 InlineKeyboardButtonDto("Voice Details", callbackData = CB_VOICE),
                 InlineKeyboardButtonDto("AI Center", callbackData = CB_AI_CENTER),
+            )),
+        )
+    }
+
+    fun voiceCommandResult(
+        transcript: String,
+        durationSeconds: Int,
+        record: CommandExecutionRecord,
+        style: TelegramResponseStyle,
+    ): TelegramRenderedMessage {
+        val base = commandResult(record, style)
+        val safeTranscript = escapeHtml(transcript)
+        val header = "<b>${TARMSBrandSystem.Symbols.VOICE} Voice Command (${durationSeconds}s)</b>\n" +
+            "<i>Transcript:</i> “$safeTranscript”\n\n"
+        val html = header + base.textHtml
+        val plain = "Voice Command (${durationSeconds}s)\nTranscript: \"$transcript\"\n\n${base.plainFallback}"
+        return base.copy(textHtml = html, plainFallback = plain)
+    }
+
+    fun voiceCommandErrorNotice(
+        reason: String,
+        durationSeconds: Int,
+        emptySpeech: Boolean = false,
+    ): TelegramRenderedMessage {
+        val title = if (emptySpeech) {
+            "No Speech Detected (${durationSeconds}s)"
+        } else {
+            "Voice Command Failed (${durationSeconds}s)"
+        }
+        val safeReason = escapeHtml(reason)
+        val html = """
+            <b>${TARMSBrandSystem.Symbols.VOICE} $title</b>
+            
+            $safeReason
+            
+            Please try again or send your command as text.
+        """.trimIndent()
+        return TelegramRenderedMessage(
+            textHtml = html,
+            plainFallback = stripHtml(html),
+            replyMarkup = backToHomeKeyboard(extraRow = listOf(
+                InlineKeyboardButtonDto("Voice Details", callbackData = CB_VOICE),
             )),
         )
     }

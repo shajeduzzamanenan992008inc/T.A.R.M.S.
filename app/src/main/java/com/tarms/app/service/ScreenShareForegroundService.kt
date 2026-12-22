@@ -436,18 +436,16 @@ class ScreenShareForegroundService : Service() {
     }
 
     private fun ensureNotificationChannel() {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-            val manager = getSystemService(NotificationManager::class.java)
-            if (manager != null && manager.getNotificationChannel(CHANNEL_ID) == null) {
-                val channel = NotificationChannel(
-                    CHANNEL_ID,
-                    getString(R.string.screen_share_channel_name),
-                    NotificationManager.IMPORTANCE_LOW,
-                ).apply {
-                    description = getString(R.string.screen_share_channel_desc)
-                }
-                manager.createNotificationChannel(channel)
+        val manager = getSystemService(NotificationManager::class.java)
+        if (manager != null && manager.getNotificationChannel(CHANNEL_ID) == null) {
+            val channel = NotificationChannel(
+                CHANNEL_ID,
+                getString(R.string.screen_share_channel_name),
+                NotificationManager.IMPORTANCE_LOW,
+            ).apply {
+                description = getString(R.string.screen_share_channel_desc)
             }
+            manager.createNotificationChannel(channel)
         }
     }
 

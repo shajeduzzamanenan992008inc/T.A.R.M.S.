@@ -15,6 +15,8 @@ class CommandValidator @Inject constructor(
     private val seenLock = Any()
     private val seenCommandIds = LinkedHashSet<String>()
     private val seenUpdateIds = LinkedHashSet<Long>()
+    private val inFlightCommandIds = HashSet<String>()
+    private val inFlightUpdateIds = HashSet<Long>()
 
     /**
      * Runs strictly BEFORE invoking [CommandTranslator] so unauthorized senders, replays,
@@ -28,7 +30,7 @@ class CommandValidator @Inject constructor(
         if (!isTelegramConnected || authorizedChatId.isBlank()) {
             return CommandValidationResult.Unauthorized("Telegram bot is not connected.")
         }
-        if (command.senderChatId.trim() != authorizedChatId.trim()) {
+        if (!constantTimeEquals(command.senderChatId.trim(), authorizedChatId.trim())) {
             return CommandValidationResult.Unauthorized("Sender Chat ID does not match the configured owner chat.")
         }
         if (securityValidator.containsProhibitedBotTokenPattern(command.text)) {
@@ -226,15 +228,51 @@ class CommandValidator @Inject constructor(
         }
     }
 
+    fun reserveInFlight(commandId: String, telegramUpdateId: Long?): Boolean = synchronized(seenLock) {
+        if (commandId in seenCommandIds || (telegramUpdateId != null && telegramUpdateId in seenUpdateIds)) {
+            return@synchronized false
+        }
+        if (commandId in inFlightCommandIds || (telegramUpdateId != null && telegramUpdateId in inFlightUpdateIds)) {
+            return@synchronized false
+        }
+        inFlightCommandIds.add(commandId)
+        if (telegramUpdateId != null) {
+            inFlightUpdateIds.add(telegramUpdateId)
+        }
+        true
+    }
+
+    fun releaseInFlight(commandId: String, telegramUpdateId: Long?) {
+        synchronized(seenLock) {
+            inFlightCommandIds.remove(commandId)
+            if (telegramUpdateId != null) {
+                inFlightUpdateIds.remove(telegramUpdateId)
+            }
+        }
+    }
+
     fun isDuplicate(commandId: String, telegramUpdateId: Long?): Boolean = synchronized(seenLock) {
-        commandId in seenCommandIds || (telegramUpdateId != null && telegramUpdateId in seenUpdateIds)
+        commandId in seenCommandIds ||
+            (telegramUpdateId != null && telegramUpdateId in seenUpdateIds) ||
+            commandId in inFlightCommandIds ||
+            (telegramUpdateId != null && telegramUpdateId in inFlightUpdateIds)
     }
 
     fun resetDedupeForTest() {
         synchronized(seenLock) {
             seenCommandIds.clear()
             seenUpdateIds.clear()
+            inFlightCommandIds.clear()
+            inFlightUpdateIds.clear()
         }
+    }
+
+    private fun constantTimeEquals(a: String, b: String): Boolean {
+        if (a.isEmpty() || b.isEmpty()) return false
+        return java.security.MessageDigest.isEqual(
+            a.toByteArray(Charsets.UTF_8),
+            b.toByteArray(Charsets.UTF_8),
+        )
     }
 
     private fun validateSafeWebUrl(rawUrl: String): CommandValidationResult {

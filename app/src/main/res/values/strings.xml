@@ -9,7 +9,6 @@
     <string name="cd_back">Navigate back</string>
     <string name="cd_refresh">Refresh data</string>
     <string name="cd_shutdown">Shut down T.A.R.M.S.</string>
-    <string name="cd_status_indicator">Connection status indicator</string>
     <string name="cd_copy_code">Copy pairing code</string>
     <string name="title_connect_telegram_bot">Connect Your Telegram Bot</string>
     <string name="label_telegram_bot_token">Telegram Bot Token</string>
@@ -34,6 +33,11 @@
     <string name="accessibility_service_label">T.A.R.M.S. Remote Navigation</string>
     <string name="accessibility_service_summary">Executes owner-requested global navigation and coordinate gestures only.</string>
     <string name="accessibility_service_description">Used exclusively to execute explicit owner-authorized global actions (Back, Home, Recents, Notifications, Quick Settings, Lock Screen) and coordinate gestures (tap, swipe, long press, scroll) triggered from your connected Telegram bot. Screen content retrieval, event reading, and keystroke monitoring are permanently disabled.</string>
+    <string name="accessibility_disclosure_title">Accessibility Service Disclosure</string>
+    <string name="accessibility_disclosure_body">T.A.R.M.S. uses the Android AccessibilityService API solely to perform actions you explicitly trigger from your own connected Telegram bot:</string>
+    <string name="accessibility_disclosure_bullets">• Global navigation (Back, Home, Recents, Notifications, Quick Settings, Lock Screen)\n• Owner-requested coordinate gestures (tap, swipe, long press, scroll)\n• Optional screenshot on Android 11+ only when explicitly requested\n\nWhat T.A.R.M.S. never does:\n• Never reads screen text or app window contents (canRetrieveWindowContent is permanently false)\n• Never logs keystrokes, passwords, notifications, or personal chats\n• Never runs unapproved actions or sends screen data automatically</string>
+    <string name="accessibility_disclosure_agree">Agree &amp; Open Settings</string>
+    <string name="accessibility_disclosure_cancel">Cancel</string>
     <string name="device_admin_label">T.A.R.M.S. Device Lock</string>
     <string name="device_admin_description">Allows your connected Telegram bot to lock this device screen when explicitly requested. Cannot wipe data, reset passwords, or monitor device content.</string>
     <string name="cd_voice_start">Start voice command listening</string>

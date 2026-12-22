@@ -14,11 +14,13 @@ import com.tarms.app.networking.dto.SetMyNameRequestDto
 import com.tarms.app.networking.dto.SetMyShortDescriptionRequestDto
 import com.tarms.app.networking.dto.TelegramApiResponse
 import com.tarms.app.networking.dto.TelegramChatDto
+import com.tarms.app.networking.dto.TelegramFileDto
 import com.tarms.app.networking.dto.TelegramMessageDto
 import com.tarms.app.networking.dto.TelegramUpdateDto
 import com.tarms.app.networking.dto.TelegramUserDto
 import okhttp3.MultipartBody
 import okhttp3.RequestBody
+import okhttp3.ResponseBody
 import retrofit2.Response
 import retrofit2.http.Body
 import retrofit2.http.GET
@@ -26,6 +28,7 @@ import retrofit2.http.Multipart
 import retrofit2.http.POST
 import retrofit2.http.Part
 import retrofit2.http.Query
+import retrofit2.http.Streaming
 import retrofit2.http.Url
 
 interface TelegramBotApi {
@@ -128,4 +131,16 @@ interface TelegramBotApi {
         @Url url: String,
         @Body request: SetMyShortDescriptionRequestDto,
     ): Response<TelegramApiResponse<Boolean>>
+
+    @GET
+    suspend fun getFile(
+        @Url url: String,
+        @Query("file_id") fileId: String,
+    ): Response<TelegramApiResponse<TelegramFileDto>>
+
+    @Streaming
+    @GET
+    suspend fun downloadFile(
+        @Url url: String,
+    ): Response<ResponseBody>
 }

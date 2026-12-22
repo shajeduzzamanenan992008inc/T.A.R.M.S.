@@ -29,19 +29,26 @@ import androidx.compose.material.icons.outlined.Lock
 import androidx.compose.material.icons.outlined.NotificationsActive
 import androidx.compose.material.icons.outlined.PrivacyTip
 import androidx.compose.material.icons.outlined.Settings
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
+import com.tarms.app.R
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
@@ -97,7 +104,9 @@ fun PermissionsPrivacyScreen(
         onRevokeAllConsent = viewModel::revokeAllConsent,
         onGrantOwnerConsent = viewModel::grantOwnerConsent,
         onRequestNotifications = {
-            notificationLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                notificationLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+            }
         },
         onRequestWriteSettings = {
             runCatching { context.startActivity(viewModel.writeSettingsIntent()) }
@@ -129,6 +138,56 @@ fun PermissionsPrivacyContent(
     onRequestDeviceAdmin: () -> Unit = {},
     onOpenAppSettings: () -> Unit = {},
 ) {
+    var showAccessibilityDisclosure by remember { mutableStateOf(false) }
+
+    if (showAccessibilityDisclosure) {
+        AlertDialog(
+            onDismissRequest = { showAccessibilityDisclosure = false },
+            icon = {
+                androidx.compose.material3.Icon(
+                    imageVector = Icons.Outlined.AccessibilityNew,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.primary,
+                )
+            },
+            title = {
+                Text(text = stringResource(R.string.accessibility_disclosure_title))
+            },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(
+                        text = stringResource(R.string.accessibility_disclosure_body),
+                        style = MaterialTheme.typography.bodyMedium,
+                    )
+                    Text(
+                        text = stringResource(R.string.accessibility_disclosure_bullets),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        showAccessibilityDisclosure = false
+                        onRequestAccessibility()
+                    },
+                    modifier = Modifier.testTag("accessibility_disclosure_agree_button"),
+                ) {
+                    Text(text = stringResource(R.string.accessibility_disclosure_agree))
+                }
+            },
+            dismissButton = {
+                TextButton(
+                    onClick = { showAccessibilityDisclosure = false },
+                    modifier = Modifier.testTag("accessibility_disclosure_cancel_button"),
+                ) {
+                    Text(text = stringResource(R.string.accessibility_disclosure_cancel))
+                }
+            },
+        )
+    }
+
     Scaffold(
         topBar = {
             TARMSAppTopBar(
@@ -301,7 +360,7 @@ fun PermissionsPrivacyContent(
                                 item.id == "accessibility" && item.state != PermissionState.GRANTED -> {
                                     TARMSButton(
                                         label = "Open Accessibility Settings",
-                                        onClick = onRequestAccessibility,
+                                        onClick = { showAccessibilityDisclosure = true },
                                         style = TarmsButtonStyle.SECONDARY,
                                         icon = Icons.Outlined.AccessibilityNew,
                                         modifier = Modifier.fillMaxWidth(),

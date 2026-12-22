@@ -11,6 +11,7 @@ import android.hardware.camera2.CameraCharacteristics
 import android.hardware.camera2.CameraManager
 import android.media.AudioManager
 import android.net.Uri
+import androidx.core.net.toUri
 import android.os.Build
 import android.provider.MediaStore
 import android.provider.Settings
@@ -683,7 +684,7 @@ class DefaultAndroidActionExecutor @Inject constructor(
 
         if (trimmed.isEmpty()) {
             val targetIntent = playStoreLaunch
-                ?: Intent(Intent.ACTION_VIEW, Uri.parse("https://play.google.com/store"))
+                ?: Intent(Intent.ACTION_VIEW, "https://play.google.com/store".toUri())
             return if (startActivitySafely(targetIntent)) {
                 val via = if (hasPlayStore) "Google Play Store" else "web browser (Play Store app not installed)"
                 ExecutionOutcome(
@@ -713,18 +714,18 @@ class DefaultAndroidActionExecutor @Inject constructor(
         val installedMatch = findInstalledApp(resolvedQuery)
         val encoded = URLEncoder.encode(resolvedQuery, Charsets.UTF_8.name())
         val marketIntent = if (installedMatch != null) {
-            Intent(Intent.ACTION_VIEW, Uri.parse("market://details?id=${installedMatch.packageName}")).apply {
+            Intent(Intent.ACTION_VIEW, "market://details?id=${installedMatch.packageName}".toUri()).apply {
                 if (hasPlayStore) setPackage("com.android.vending")
             }
         } else {
-            Intent(Intent.ACTION_VIEW, Uri.parse("market://search?q=$encoded&c=apps")).apply {
+            Intent(Intent.ACTION_VIEW, "market://search?q=$encoded&c=apps".toUri()).apply {
                 if (hasPlayStore) setPackage("com.android.vending")
             }
         }
         val webFallback = if (installedMatch != null) {
-            Intent(Intent.ACTION_VIEW, Uri.parse("https://play.google.com/store/apps/details?id=${installedMatch.packageName}"))
+            Intent(Intent.ACTION_VIEW, "https://play.google.com/store/apps/details?id=${installedMatch.packageName}".toUri())
         } else {
-            Intent(Intent.ACTION_VIEW, Uri.parse("https://play.google.com/store/search?q=$encoded&c=apps"))
+            Intent(Intent.ACTION_VIEW, "https://play.google.com/store/search?q=$encoded&c=apps".toUri())
         }
 
         val openedMarket = hasPlayStore && startActivitySafely(marketIntent)
@@ -773,25 +774,25 @@ class DefaultAndroidActionExecutor @Inject constructor(
                 intents = listOf(
                     Intent(Intent.ACTION_SEARCH).setPackage("com.google.android.youtube")
                         .putExtra(SearchManager.QUERY, cleanQuery),
-                    Intent(Intent.ACTION_VIEW, Uri.parse("https://www.youtube.com/results?search_query=$encoded"))
+                    Intent(Intent.ACTION_VIEW, "https://www.youtube.com/results?search_query=$encoded".toUri())
                         .setPackage("com.google.android.youtube"),
-                    Intent(Intent.ACTION_VIEW, Uri.parse("https://www.youtube.com/results?search_query=$encoded")),
+                    Intent(Intent.ACTION_VIEW, "https://www.youtube.com/results?search_query=$encoded".toUri()),
                 ),
             )
             normalizedApp in setOf("play store", "playstore", "google play") -> launchSearchChain(
                 label = "Google Play Store",
                 query = cleanQuery,
                 intents = listOf(
-                    Intent(Intent.ACTION_VIEW, Uri.parse("market://search?q=$encoded&c=apps")),
-                    Intent(Intent.ACTION_VIEW, Uri.parse("https://play.google.com/store/search?q=$encoded&c=apps")),
+                    Intent(Intent.ACTION_VIEW, "market://search?q=$encoded&c=apps".toUri()),
+                    Intent(Intent.ACTION_VIEW, "https://play.google.com/store/search?q=$encoded&c=apps".toUri()),
                 ),
             )
             normalizedApp in setOf("maps", "google maps") -> launchSearchChain(
                 label = "Google Maps",
                 query = cleanQuery,
                 intents = listOf(
-                    Intent(Intent.ACTION_VIEW, Uri.parse("geo:0,0?q=$encoded")).setPackage("com.google.android.apps.maps"),
-                    Intent(Intent.ACTION_VIEW, Uri.parse("https://www.google.com/maps/search/?api=1&query=$encoded")),
+                    Intent(Intent.ACTION_VIEW, "geo:0,0?q=$encoded".toUri()).setPackage("com.google.android.apps.maps"),
+                    Intent(Intent.ACTION_VIEW, "https://www.google.com/maps/search/?api=1&query=$encoded".toUri()),
                 ),
             )
             normalizedApp in setOf("spotify") -> launchSearchChain(
@@ -800,16 +801,16 @@ class DefaultAndroidActionExecutor @Inject constructor(
                 intents = listOf(
                     Intent(MediaStore.INTENT_ACTION_MEDIA_PLAY_FROM_SEARCH).setPackage("com.spotify.music")
                         .putExtra(SearchManager.QUERY, cleanQuery),
-                    Intent(Intent.ACTION_VIEW, Uri.parse("https://open.spotify.com/search/$encoded")),
+                    Intent(Intent.ACTION_VIEW, "https://open.spotify.com/search/$encoded".toUri()),
                 ),
             )
             normalizedApp in setOf("google", "chrome", "browser") -> launchSearchChain(
                 label = normalizedApp.replaceFirstChar { it.uppercase(Locale.ROOT) },
                 query = cleanQuery,
                 intents = listOf(
-                    Intent(Intent.ACTION_VIEW, Uri.parse("https://www.google.com/search?q=$encoded"))
+                    Intent(Intent.ACTION_VIEW, "https://www.google.com/search?q=$encoded".toUri())
                         .setPackage("com.android.chrome"),
-                    Intent(Intent.ACTION_VIEW, Uri.parse("https://www.google.com/search?q=$encoded")),
+                    Intent(Intent.ACTION_VIEW, "https://www.google.com/search?q=$encoded".toUri()),
                 ),
             )
             normalizedApp == "youtube music" -> launchWebSearch(
@@ -855,9 +856,9 @@ class DefaultAndroidActionExecutor @Inject constructor(
                 label = "Facebook",
                 query = cleanQuery,
                 intents = listOf(
-                    Intent(Intent.ACTION_VIEW, Uri.parse("https://www.facebook.com/search/top?q=$encoded"))
+                    Intent(Intent.ACTION_VIEW, "https://www.facebook.com/search/top?q=$encoded".toUri())
                         .setPackage("com.facebook.katana"),
-                    Intent(Intent.ACTION_VIEW, Uri.parse("https://www.facebook.com/search/top?q=$encoded")),
+                    Intent(Intent.ACTION_VIEW, "https://www.facebook.com/search/top?q=$encoded".toUri()),
                 ),
             )
             normalizedApp == "instagram" -> launchSearchChain(
@@ -866,7 +867,7 @@ class DefaultAndroidActionExecutor @Inject constructor(
                 intents = listOf(
                     Intent(Intent.ACTION_SEARCH).setPackage("com.instagram.android")
                         .putExtra(SearchManager.QUERY, cleanQuery),
-                    Intent(Intent.ACTION_VIEW, Uri.parse("https://www.instagram.com/explore/tags/${cleanQuery.replace(" ", "")}/")),
+                    Intent(Intent.ACTION_VIEW, "https://www.instagram.com/explore/tags/${cleanQuery.replace(" ", "")}/".toUri()),
                 ),
             )
             else -> null
@@ -930,7 +931,7 @@ class DefaultAndroidActionExecutor @Inject constructor(
     }
 
     private fun launchWebSearch(label: String, query: String, url: String): ExecutionOutcome =
-        launchSearchChain(label, query, listOf(Intent(Intent.ACTION_VIEW, Uri.parse(url))))
+        launchSearchChain(label, query, listOf(Intent(Intent.ACTION_VIEW, url.toUri())))
 
     private fun launchSearchChain(label: String, query: String, intents: List<Intent>): ExecutionOutcome {
         val opened = intents.any { startActivitySafely(it) }
@@ -951,7 +952,7 @@ class DefaultAndroidActionExecutor @Inject constructor(
 
     private fun openUrl(rawUrl: String): ExecutionOutcome {
         val cleanUrl = rawUrl.trim()
-        val uri = runCatching { Uri.parse(cleanUrl) }.getOrNull()
+        val uri = runCatching { cleanUrl.toUri() }.getOrNull()
         val scheme = uri?.scheme?.lowercase(Locale.ROOT)
         if (uri == null || (scheme != "http" && scheme != "https")) {
             return ExecutionOutcome(
@@ -1287,7 +1288,7 @@ class DefaultAndroidActionExecutor @Inject constructor(
             SettingsSection.NFC -> Intent(Settings.ACTION_NFC_SETTINGS)
             SettingsSection.DATA_SAVER -> Intent(
                 Settings.ACTION_IGNORE_BACKGROUND_DATA_RESTRICTIONS_SETTINGS,
-                Uri.parse("package:${context.packageName}"),
+                "package:${context.packageName}".toUri(),
             )
             SettingsSection.NIGHT_LIGHT -> Intent(Settings.ACTION_NIGHT_DISPLAY_SETTINGS)
             SettingsSection.VPN -> Intent(Settings.ACTION_VPN_SETTINGS)
@@ -1299,7 +1300,14 @@ class DefaultAndroidActionExecutor @Inject constructor(
                 startActivitySafely(Intent(Settings.ACTION_WIRELESS_SETTINGS))
             SettingsSection.DND -> startActivitySafely(Intent(Settings.ACTION_SOUND_SETTINGS))
             SettingsSection.NIGHT_LIGHT, SettingsSection.CAST -> startActivitySafely(Intent(Settings.ACTION_DISPLAY_SETTINGS))
-            SettingsSection.DATA_SAVER -> startActivitySafely(Intent(Settings.ACTION_DATA_USAGE_SETTINGS))
+            SettingsSection.DATA_SAVER -> {
+                val dataUsageAction = if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.P) {
+                    Settings.ACTION_DATA_USAGE_SETTINGS
+                } else {
+                    Settings.ACTION_WIRELESS_SETTINGS
+                }
+                startActivitySafely(Intent(dataUsageAction))
+            }
             else -> false
         }
         return if (opened) {

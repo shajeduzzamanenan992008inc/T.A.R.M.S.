@@ -48,6 +48,7 @@ data class PollerStatus(
     val pendingRepliesCount: Int = 0,
     val callbacksHandled: Int = 0,
     val voiceNoticesSent: Int = 0,
+    val voiceCommandsExecuted: Int = 0,
 )
 
 @Serializable
@@ -78,7 +79,9 @@ class TelegramCommandPoller private constructor(
     private val securityValidator: SecurityValidator,
     private val timeProvider: TimeProvider,
     private val json: Json,
+    private val voiceCommandReceiver: TelegramVoiceCommandReceiver,
     private val welcomePhotoLoader: () -> ByteArray?,
+    private val taskMonitoringHub: TaskMonitoringHub? = null,
     @Suppress("UNUSED_PARAMETER") constructorTag: Byte,
 ) {
     @Inject
@@ -91,6 +94,8 @@ class TelegramCommandPoller private constructor(
         securityValidator: SecurityValidator,
         timeProvider: TimeProvider,
         json: Json,
+        voiceCommandReceiver: TelegramVoiceCommandReceiver,
+        taskMonitoringHub: TaskMonitoringHub,
     ) : this(
         telegramBotApi = telegramBotApi,
         credentialVault = credentialVault,
@@ -99,11 +104,13 @@ class TelegramCommandPoller private constructor(
         securityValidator = securityValidator,
         timeProvider = timeProvider,
         json = json,
+        voiceCommandReceiver = voiceCommandReceiver,
         welcomePhotoLoader = {
             runCatching {
                 context.resources.openRawResource(TARMSBrandSystem.telegramWelcomePhotoRes).use { it.readBytes() }
             }.getOrNull()
         },
+        taskMonitoringHub = taskMonitoringHub,
         constructorTag = 0,
     )
 
@@ -126,6 +133,37 @@ class TelegramCommandPoller private constructor(
         securityValidator = securityValidator,
         timeProvider = timeProvider,
         json = json,
+        voiceCommandReceiver = TelegramVoiceCommandReceiver(
+            telegramBotApi = telegramBotApi,
+            voiceTranscriber = DisabledTelegramVoiceTranscriber,
+            config = TelegramVoiceTranscriberConfig(enabled = false),
+            securityValidator = securityValidator,
+        ),
+        welcomePhotoLoader = { null },
+        constructorTag = 0,
+    )
+
+    /**
+     * Test constructor allowing injection of a custom [TelegramVoiceCommandReceiver].
+     */
+    internal constructor(
+        telegramBotApi: TelegramBotApi,
+        credentialVault: TelegramCredentialVault,
+        prefs: TarmsPreferencesDataSource,
+        commandPipeline: CommandPipeline,
+        securityValidator: SecurityValidator,
+        timeProvider: TimeProvider,
+        json: Json,
+        voiceCommandReceiver: TelegramVoiceCommandReceiver,
+    ) : this(
+        telegramBotApi = telegramBotApi,
+        credentialVault = credentialVault,
+        prefs = prefs,
+        commandPipeline = commandPipeline,
+        securityValidator = securityValidator,
+        timeProvider = timeProvider,
+        json = json,
+        voiceCommandReceiver = voiceCommandReceiver,
         welcomePhotoLoader = { null },
         constructorTag = 0,
     )
@@ -138,6 +176,7 @@ class TelegramCommandPoller private constructor(
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private var pollingJob: Job? = null
     private val stateMutex = Mutex()
+    private val pollMutex = Mutex()
     private val handledCallbackIds = LinkedHashSet<String>()
     private var hydrated = false
 
@@ -190,7 +229,7 @@ class TelegramCommandPoller private constructor(
         val error: String? = null,
     )
 
-    suspend fun pollOnce(): PollResult {
+    suspend fun pollOnce(): PollResult = pollMutex.withLock {
         val metadata = prefs.telegramMetadataFlow.first()
         val creds = credentialVault.load()
         if (!metadata.isConnected || creds == null || creds.botToken.isBlank() || creds.chatId.isBlank()) {
@@ -199,7 +238,7 @@ class TelegramCommandPoller private constructor(
                 lastPollError = null,
                 pendingRepliesCount = 0,
             )
-            return PollResult(succeeded = false, shouldStop = true, error = "Telegram not connected")
+            return@withLock PollResult(succeeded = false, shouldStop = true, error = "Telegram not connected")
         }
 
         ensureHydrated()
@@ -211,7 +250,7 @@ class TelegramCommandPoller private constructor(
         // First retry any previously undelivered replies without re-executing their Android actions.
         flushPendingReplies(base, token)
 
-        return try {
+        try {
             val response = telegramBotApi.getUpdates(
                 url = "$base/bot$token/getUpdates",
                 offset = nextOffset,
@@ -233,7 +272,7 @@ class TelegramCommandPoller private constructor(
                     else -> "Telegram polling error (HTTP $code)."
                 }
                 statusFlow.value = statusFlow.value.copy(lastPollError = safeMsg)
-                return PollResult(
+                return@withLock PollResult(
                     succeeded = false,
                     shouldStop = code == 401 || code == 403,
                     retryAfterMs = retryAfterMs,
@@ -291,20 +330,94 @@ class TelegramCommandPoller private constructor(
         updateId: Long,
     ): Boolean {
         val senderChatId = msg.chat.id.toString()
+        val isSenderAuthorized = isAuthorizedMessageSender(msg, ownerChatId)
         val voice = msg.voice
-        val text = msg.text?.trim().orEmpty()
+        val audio = msg.audio
+        val rawText = msg.text?.trim().orEmpty()
+        val caption = msg.caption?.trim().orEmpty()
+        var voiceTranscript: String? = null
+        var voiceDurationSeconds = 0
 
-        // Voice notes: enforce strict owner auth before sending honest notice (never record covertly).
-        if (voice != null && text.isEmpty()) {
-            if (!isAuthorizedChatId(senderChatId, ownerChatId)) {
-                return false
+        // Reject unauthorized voice/audio notes (and captions) BEFORE calling getFile or downloading any bytes.
+        if ((voice != null || audio != null) && !isSenderAuthorized) {
+            return false
+        }
+
+        val text = when {
+            rawText.isNotEmpty() -> rawText
+            (voice != null || audio != null) && caption.isNotEmpty() -> caption
+            voice != null || audio != null -> {
+                // Already owner-verified above before calling getFile or downloading any audio bytes.
+                val fileId = voice?.fileId ?: audio?.fileId.orEmpty()
+                val duration = voice?.duration ?: audio?.duration ?: 0
+                val mimeType = voice?.mimeType ?: audio?.mimeType
+                val fileSize = voice?.fileSize ?: audio?.fileSize
+                val fileName = audio?.fileName
+                voiceDurationSeconds = duration
+                val settings = prefs.settingsFlow.first()
+                val languageHint = when (settings.telegramLanguage) {
+                    TelegramLanguagePreference.BANGLA -> "bn"
+                    TelegramLanguagePreference.ENGLISH -> "en"
+                    TelegramLanguagePreference.BANGLISH,
+                    TelegramLanguagePreference.AUTO,
+                    -> null
+                }
+                when (
+                    val receiveResult = voiceCommandReceiver.receiveAndTranscribe(
+                        baseUrl = base,
+                        botToken = token,
+                        fileId = fileId,
+                        durationSeconds = duration,
+                        mimeType = mimeType,
+                        fileSize = fileSize,
+                        fileName = fileName,
+                        languageHint = languageHint,
+                    )
+                ) {
+                    is VoiceReceiveResult.Transcribed -> {
+                        voiceTranscript = receiveResult.text
+                        receiveResult.text
+                    }
+                    is VoiceReceiveResult.TranscriberDisabled -> {
+                        val notice = TelegramMessageTemplates.voiceMessageReceivedNotice(receiveResult.durationSeconds)
+                        val sent = sendRenderedMessage(base, token, ownerChatId, notice)
+                        if (sent) {
+                            statusFlow.value = statusFlow.value.copy(voiceNoticesSent = statusFlow.value.voiceNoticesSent + 1)
+                        }
+                        return sent
+                    }
+                    is VoiceReceiveResult.EmptySpeech -> {
+                        val notice = TelegramMessageTemplates.voiceCommandErrorNotice(
+                            reason = "Could not hear a clear command in that voice note.",
+                            durationSeconds = receiveResult.durationSeconds,
+                            emptySpeech = true,
+                        )
+                        return sendRenderedMessage(base, token, ownerChatId, notice)
+                    }
+                    is VoiceReceiveResult.ValidationRejected -> {
+                        val notice = TelegramMessageTemplates.voiceCommandErrorNotice(
+                            reason = receiveResult.reason,
+                            durationSeconds = receiveResult.durationSeconds,
+                        )
+                        return sendRenderedMessage(base, token, ownerChatId, notice)
+                    }
+                    is VoiceReceiveResult.DownloadFailed -> {
+                        val notice = TelegramMessageTemplates.voiceCommandErrorNotice(
+                            reason = receiveResult.reason,
+                            durationSeconds = receiveResult.durationSeconds,
+                        )
+                        return sendRenderedMessage(base, token, ownerChatId, notice)
+                    }
+                    is VoiceReceiveResult.TranscriptionFailed -> {
+                        val notice = TelegramMessageTemplates.voiceCommandErrorNotice(
+                            reason = receiveResult.reason,
+                            durationSeconds = receiveResult.durationSeconds,
+                        )
+                        return sendRenderedMessage(base, token, ownerChatId, notice)
+                    }
+                }
             }
-            val notice = TelegramMessageTemplates.voiceMessageReceivedNotice(voice.duration)
-            val sent = sendRenderedMessage(base, token, ownerChatId, notice)
-            if (sent) {
-                statusFlow.value = statusFlow.value.copy(voiceNoticesSent = statusFlow.value.voiceNoticesSent + 1)
-            }
-            return sent
+            else -> ""
         }
 
         if (text.isEmpty()) return false
@@ -313,7 +426,7 @@ class TelegramCommandPoller private constructor(
         if (text.startsWith("/")) {
             val cmdToken = text.split(Regex("\\s+")).first().substringBefore('@').lowercase()
             if (cmdToken in UI_NAVIGATION_COMMANDS) {
-                if (!isAuthorizedChatId(senderChatId, ownerChatId)) {
+                if (!isSenderAuthorized) {
                     return false
                 }
                 val settings = prefs.settingsFlow.first()
@@ -329,12 +442,19 @@ class TelegramCommandPoller private constructor(
         }
 
         // Standard natural-language command path (single authoritative CommandPipeline).
+        // When chat.type != "private" or from.id mismatches owner, pass a non-matching sentinel sender ID
+        // so CommandPipeline records an UNAUTHORIZED/CANCELLED audit entry without translating, executing, or replying.
+        val pipelineSenderChatId = when {
+            isSenderAuthorized -> senderChatId
+            !isAuthorizedChatId(senderChatId, ownerChatId) -> senderChatId
+            else -> "unauthorized:${msg.chat.type.ifBlank { "nonprivate" }}:${msg.from?.id ?: "unknown"}"
+        }
         val settings = prefs.settingsFlow.first()
         val commandId = "tg-$updateId-${msg.messageId}"
         val incoming = IncomingTelegramCommand(
             commandId = commandId,
             telegramUpdateId = updateId,
-            senderChatId = senderChatId,
+            senderChatId = pipelineSenderChatId,
             text = text,
             receivedAtEpochMs = timeProvider.nowEpochMs(),
         )
@@ -348,7 +468,14 @@ class TelegramCommandPoller private constructor(
             responseSender = { targetChatId, _ ->
                 // Send formatted branded result using real execution record & user style preference.
                 val latest = commandPipeline.executionHistory.value.firstOrNull { it.commandId == commandId }
-                val rendered = if (latest != null) {
+                val rendered = if (latest != null && voiceTranscript != null) {
+                    TelegramMessageTemplates.voiceCommandResult(
+                        transcript = voiceTranscript,
+                        durationSeconds = voiceDurationSeconds,
+                        record = latest,
+                        style = settings.telegramResponseStyle,
+                    )
+                } else if (latest != null) {
                     TelegramMessageTemplates.commandResult(latest, settings.telegramResponseStyle)
                 } else {
                     TelegramRenderedMessage(
@@ -369,6 +496,11 @@ class TelegramCommandPoller private constructor(
                 }
             },
         )
+        if (voiceTranscript != null && record.status != CommandStatus.CANCELLED) {
+            statusFlow.value = statusFlow.value.copy(
+                voiceCommandsExecuted = statusFlow.value.voiceCommandsExecuted + 1,
+            )
+        }
         return record.status != CommandStatus.CANCELLED
     }
 
@@ -402,7 +534,9 @@ class TelegramCommandPoller private constructor(
             )
             "/controls" -> TelegramMessageTemplates.androidControls()
             "/voice" -> TelegramMessageTemplates.voiceIntelligenceInfo(language)
-            "/tasks" -> TelegramMessageTemplates.taskMonitor(commandPipeline.executionHistory.value, currentStatus)
+            "/tasks" -> appendTaskMonitorSummary(
+                TelegramMessageTemplates.taskMonitor(commandPipeline.executionHistory.value, currentStatus),
+            )
             "/status" -> TelegramMessageTemplates.systemStatus(true, currentStatus, language, style)
             "/lang" -> TelegramMessageTemplates.languageMenu(language)
             "/settings" -> TelegramMessageTemplates.settingsMenu(language, style)
@@ -424,10 +558,13 @@ class TelegramCommandPoller private constructor(
 
         // Strictly authorize BEFORE answering or running any action!
         val fromId = cb.from.id.toString()
-        val msgChatId = cb.message?.chat?.id?.toString()
+        val msgChat = cb.message?.chat
+        val msgChatId = msgChat?.id?.toString()
+        val msgChatType = msgChat?.type?.trim()?.lowercase()
+        val isPrivateChatType = msgChatType.isNullOrEmpty() || msgChatType == "private"
         val fromAuthorized = isAuthorizedChatId(fromId, ownerChatId)
         val chatAuthorized = msgChatId == null || isAuthorizedChatId(msgChatId, ownerChatId)
-        if (!fromAuthorized || !chatAuthorized) {
+        if (!fromAuthorized || !chatAuthorized || !isPrivateChatType) {
             answerCallback(base, token, cbId, "Unauthorized operator.", showAlert = true)
             return false
         }
@@ -524,8 +661,9 @@ class TelegramCommandPoller private constructor(
             TelegramMessageTemplates.CB_AI_CENTER -> TelegramMessageTemplates.aiCommandCenter(language)
             TelegramMessageTemplates.CB_CONTROLS -> TelegramMessageTemplates.androidControls()
             TelegramMessageTemplates.CB_VOICE -> TelegramMessageTemplates.voiceIntelligenceInfo(language)
-            TelegramMessageTemplates.CB_TASKS, TelegramMessageTemplates.CB_HISTORY ->
-                TelegramMessageTemplates.taskMonitor(commandPipeline.executionHistory.value, currentStatus)
+            TelegramMessageTemplates.CB_TASKS, TelegramMessageTemplates.CB_HISTORY -> appendTaskMonitorSummary(
+                TelegramMessageTemplates.taskMonitor(commandPipeline.executionHistory.value, currentStatus),
+            )
             TelegramMessageTemplates.CB_STATUS, TelegramMessageTemplates.CB_DIAG ->
                 TelegramMessageTemplates.systemStatus(true, currentStatus, language, style)
             TelegramMessageTemplates.CB_LANG_MENU,
@@ -562,6 +700,17 @@ class TelegramCommandPoller private constructor(
         return delivered
     }
 
+    private fun appendTaskMonitorSummary(base: TelegramRenderedMessage): TelegramRenderedMessage {
+        val hub = taskMonitoringHub ?: return base
+        if (hub.snapshot.value.tasks.isEmpty()) return base
+        val extraPlain = hub.formatTelegramStatusSummary(maxTasks = 4)
+        val extraHtml = TelegramMessageTemplates.escapeHtml(extraPlain)
+        return base.copy(
+            textHtml = "${base.textHtml}\n\n<b>Orchestrated Tasks</b>\n$extraHtml",
+            plainFallback = "${base.plainFallback}\n\nOrchestrated Tasks\n$extraPlain",
+        )
+    }
+
     private fun mapCallbackToCommand(callbackData: String): String? = when (callbackData) {
         TelegramMessageTemplates.CB_ACT_WIFI -> "open wifi settings"
         TelegramMessageTemplates.CB_ACT_BT -> "open bluetooth settings"
@@ -578,6 +727,14 @@ class TelegramCommandPoller private constructor(
         TelegramMessageTemplates.CB_ACT_STOP -> "emergency stop"
         TelegramMessageTemplates.CB_DISCONNECT_CONFIRM -> "disconnect"
         else -> null
+    }
+
+    internal fun isAuthorizedMessageSender(msg: TelegramMessageDto, expected: String): Boolean {
+        val chatType = msg.chat.type.trim().lowercase()
+        if (chatType.isNotEmpty() && chatType != "private") return false
+        if (!isAuthorizedChatId(msg.chat.id.toString(), expected)) return false
+        val from = msg.from ?: return true
+        return isAuthorizedChatId(from.id.toString(), expected)
     }
 
     private fun isAuthorizedChatId(candidate: String, expected: String): Boolean {

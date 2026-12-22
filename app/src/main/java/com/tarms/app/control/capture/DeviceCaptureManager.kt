@@ -9,6 +9,7 @@ import android.graphics.Bitmap
 import android.hardware.camera2.CameraCharacteristics
 import android.hardware.camera2.CameraManager
 import android.net.Uri
+import androidx.core.net.toUri
 import android.os.Build
 import android.os.Environment
 import android.provider.MediaStore
@@ -400,7 +401,7 @@ class DeviceCaptureManager @Inject constructor(
 
     fun buildShareCaptureIntent(): Intent? {
         val rawUri = mutableState.value.lastCapturedUri ?: return null
-        val uri = runCatching { Uri.parse(rawUri) }.getOrNull() ?: return null
+        val uri = runCatching { rawUri.toUri() }.getOrNull() ?: return null
         val mime = if (mutableState.value.lastCapturedKind == CaptureKind.CAMERA_PHOTO) "image/jpeg" else "image/png"
         return Intent(Intent.ACTION_SEND).apply {
             type = mime
@@ -411,7 +412,7 @@ class DeviceCaptureManager @Inject constructor(
 
     fun buildViewCaptureIntent(): Intent? {
         val rawUri = mutableState.value.lastCapturedUri ?: return null
-        val uri = runCatching { Uri.parse(rawUri) }.getOrNull() ?: return null
+        val uri = runCatching { rawUri.toUri() }.getOrNull() ?: return null
         val mime = if (mutableState.value.lastCapturedKind == CaptureKind.CAMERA_PHOTO) "image/jpeg" else "image/png"
         return Intent(Intent.ACTION_VIEW).apply {
             setDataAndType(uri, mime)

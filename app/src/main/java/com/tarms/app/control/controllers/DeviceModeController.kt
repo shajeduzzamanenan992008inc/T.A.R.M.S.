@@ -9,7 +9,7 @@ import android.content.res.Configuration
 import android.location.LocationManager
 import android.media.AudioManager
 import android.net.ConnectivityManager
-import android.net.Uri
+import androidx.core.net.toUri
 import android.net.wifi.WifiManager
 import android.nfc.NfcAdapter
 import android.os.Build
@@ -117,9 +117,15 @@ class DeviceModeController(
             current = readDataSaverSnapshot().statusText,
             primaryIntent = Intent(
                 Settings.ACTION_IGNORE_BACKGROUND_DATA_RESTRICTIONS_SETTINGS,
-                Uri.parse("package:${context.packageName}"),
+                "package:${context.packageName}".toUri(),
             ),
-            fallbackIntent = Intent(Settings.ACTION_DATA_USAGE_SETTINGS),
+            fallbackIntent = Intent(
+                if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.P) {
+                    Settings.ACTION_DATA_USAGE_SETTINGS
+                } else {
+                    Settings.ACTION_WIRELESS_SETTINGS
+                },
+            ),
             restrictionNote = "Toggle Data Saver manually in the opened Android screen.",
         )
         DeviceMode.NIGHT_LIGHT -> openPanelWithStatus(
@@ -285,7 +291,7 @@ class DeviceModeController(
     private fun handleAutoRotate(enable: Boolean): ExecutionOutcome {
         if (!Settings.System.canWrite(context)) {
             startActivitySafely(
-                Intent(Settings.ACTION_MANAGE_WRITE_SETTINGS, Uri.parse("package:${context.packageName}")),
+                Intent(Settings.ACTION_MANAGE_WRITE_SETTINGS, "package:${context.packageName}".toUri()),
             )
             return ExecutionOutcome(
                 status = CommandStatus.WAITING_FOR_PERMISSION,
