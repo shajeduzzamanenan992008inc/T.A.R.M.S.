@@ -18,6 +18,7 @@ import com.tarms.app.networking.dto.TelegramFileDto
 import com.tarms.app.networking.dto.TelegramMessageDto
 import com.tarms.app.networking.dto.TelegramUpdateDto
 import com.tarms.app.networking.dto.TelegramUserDto
+import com.tarms.app.networking.dto.UserProfilePhotosDto
 import okhttp3.MultipartBody
 import okhttp3.RequestBody
 import okhttp3.ResponseBody
@@ -131,6 +132,21 @@ interface TelegramBotApi {
         @Url url: String,
         @Body request: SetMyShortDescriptionRequestDto,
     ): Response<TelegramApiResponse<Boolean>>
+
+    @Multipart
+    @POST
+    suspend fun setMyProfilePhoto(
+        @Url url: String,
+        @Part("photo") photoSpecJson: RequestBody,
+        @Part avatar: MultipartBody.Part,
+    ): Response<TelegramApiResponse<Boolean>>
+
+    @GET
+    suspend fun getUserProfilePhotos(
+        @Url url: String,
+        @Query("user_id") userId: Long,
+        @Query("limit") limit: Int = 1,
+    ): Response<TelegramApiResponse<UserProfilePhotosDto>>
 
     @GET
     suspend fun getFile(

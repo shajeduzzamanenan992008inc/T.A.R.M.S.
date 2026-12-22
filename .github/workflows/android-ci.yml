@@ -16,13 +16,15 @@ concurrency:
 
 jobs:
   backend-verify:
-    name: Backend Syntax & Integration Tests
+    name: Backend & Mini App Verification
     runs-on: ubuntu-latest
     timeout-minutes: 10
 
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
+        with:
+          persist-credentials: false
 
       - name: Set up Node.js 22
         uses: actions/setup-node@v4
@@ -34,16 +36,19 @@ jobs:
         run: |
           node -e "const [maj, min] = process.versions.node.split('.').map(Number); if (maj < 22 || (maj === 22 && min < 13)) { console.error('Node >= 22.13.0 required, got ' + process.versions.node); process.exit(1); }"
 
-      - name: Verify no prohibited secrets in backend
+      - name: Verify no prohibited secrets in backend or Mini App
         run: |
-          if grep -rnE '[0-9]{6,15}:[A-Za-z0-9_-]{25,}' backend/src backend/migrations; then
-            echo "Detected potential Telegram bot token in backend source."
+          if grep -rnE '[0-9]{6,15}:[A-Za-z0-9_-]{25,}' backend/src backend/migrations mini-app; then
+            echo "Detected potential Telegram bot token in backend or Mini App source."
             exit 1
           fi
 
       - name: Syntax check and run backend integration tests
         working-directory: backend
         run: npm run check && npm test
+
+      - name: Verify Telegram Mini App bundle
+        run: node mini-app/verify.mjs
 
   build-and-verify:
     name: Unit Tests, Debug APK & Android Lint
@@ -56,6 +61,8 @@ jobs:
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
+        with:
+          persist-credentials: false
 
       - name: Set up JDK 21
         id: setup-jdk
@@ -83,6 +90,9 @@ jobs:
         with:
           gradle-version: wrapper
 
+      - name: Verify build versions alignment
+        run: bash scripts/check-build-versions.sh
+
       - name: Verify JAVA_HOME and local Gradle Wrapper version (${{ env.EXPECTED_GRADLE_VERSION }})
         run: |
           echo "JAVA_HOME=$JAVA_HOME"
@@ -100,7 +110,7 @@ jobs:
 
       - name: Verify no prohibited secrets or credentials in production source and docs
         run: |
-          if grep -rnE '[0-9]{6,15}:[A-Za-z0-9_-]{25,}' app/src/main backend/src .github README.md docs; then
+          if grep -rnE '[0-9]{6,15}:[A-Za-z0-9_-]{25,}' app/src/main backend/src mini-app .github README.md docs; then
             echo "Detected potential Telegram bot token in production source or docs."
             exit 1
           fi
@@ -117,22 +127,39 @@ jobs:
       - name: Build Release APK (R8)
         run: ./gradlew :app:assembleRelease --no-daemon --stacktrace -Dorg.gradle.java.home="$JAVA_HOME"
 
+      - name: Record APK SHA-256 checksums
+        if: success()
+        run: |
+          {
+            echo "### T.A.R.M.S. Build Artifacts"
+            echo
+            echo "| Artifact | SHA-256 |"
+            echo "| --- | --- |"
+            for f in app/build/outputs/apk/debug/*.apk app/build/outputs/apk/release/*.apk; do
+              if [ -f "$f" ]; then
+                echo "| \`$(basename "$f")\` | \`$(sha256sum "$f" | awk '{print $1}')\` |"
+              fi
+            done
+          } >> "$GITHUB_STEP_SUMMARY"
+
       - name: Upload Unit Test Reports
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: unit-test-reports
+          name: tarms-unit-test-reports
           path: app/build/reports/tests/testDebugUnitTest/
+          retention-days: 14
           if-no-files-found: warn
 
       - name: Upload Android Lint Reports
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: android-lint-reports
+          name: tarms-android-lint-reports
           path: |
             app/build/reports/lint-results-debug.html
             app/build/reports/lint-results-debug.xml
+          retention-days: 14
           if-no-files-found: warn
 
       - name: Upload Debug APK
@@ -141,6 +168,7 @@ jobs:
         with:
           name: tarms-debug-apk
           path: app/build/outputs/apk/debug/*.apk
+          retention-days: 14
           if-no-files-found: error
 
       - name: Upload Unsigned Release APK
@@ -149,4 +177,5 @@ jobs:
         with:
           name: tarms-release-unsigned-apk
           path: app/build/outputs/apk/release/*.apk
+          retention-days: 14
           if-no-files-found: warn

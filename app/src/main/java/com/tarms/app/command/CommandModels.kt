@@ -463,6 +463,7 @@ data class CommandExecutionRecord(
     val languageTag: String? = null,
     val translationSource: String? = null,
     val requiresConfirmation: Boolean = false,
+    val executionDurationMs: Long? = null,
 )
 
 sealed interface CommandValidationResult {

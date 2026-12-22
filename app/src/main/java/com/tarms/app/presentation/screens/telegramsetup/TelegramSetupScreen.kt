@@ -4,6 +4,7 @@ import androidx.compose.foundation.Image
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.consumeWindowInsets
@@ -22,16 +23,20 @@ import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.AutoAwesome
 import androidx.compose.material.icons.outlined.Badge
 import androidx.compose.material.icons.outlined.Key
 import androidx.compose.material.icons.outlined.LinkOff
+import androidx.compose.material.icons.outlined.Sync
 import androidx.compose.material.icons.outlined.Visibility
 import androidx.compose.material.icons.outlined.VisibilityOff
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.minimumInteractiveComponentSize
@@ -40,6 +45,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusDirection
@@ -48,6 +54,7 @@ import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
@@ -56,9 +63,12 @@ import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.tarms.app.R
+import com.tarms.app.command.BrandingItemResult
+import com.tarms.app.command.BrandingSyncStatus
 import com.tarms.app.domain.model.TelegramConnectionStatus
 import com.tarms.app.presentation.animation.TarmsTelegramBridgeVisual
 import com.tarms.app.presentation.animation.tarmsStaggeredEntrance
+import com.tarms.app.presentation.brand.TARMSBrandSystem
 import com.tarms.app.presentation.components.EmptyOrErrorStateCard
 import com.tarms.app.presentation.components.HeroBannerCard
 import com.tarms.app.presentation.components.KeyValueRow
@@ -70,8 +80,12 @@ import com.tarms.app.presentation.components.TARMSErrorState
 import com.tarms.app.presentation.components.TARMSGlassPanel
 import com.tarms.app.presentation.components.TARMSInputField
 import com.tarms.app.presentation.components.TARMSSectionHeader
+import com.tarms.app.presentation.components.TARMSStatusIndicator
 import com.tarms.app.presentation.components.TarmsButtonStyle
 import com.tarms.app.presentation.theme.TarmsSpacing
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
 
 @Composable
 fun TelegramSetupScreen(
@@ -88,6 +102,10 @@ fun TelegramSetupScreen(
         onConnectClick = { viewModel.connectBot(onConnectedNavigateToDashboard) },
         onDisconnectClick = viewModel::disconnectBot,
         onConnectWithSecretClick = { viewModel.connectWithSecret(onConnectedNavigateToDashboard) },
+        onApplyBrandingOnConnectChanged = viewModel::setApplyOfficialBrandingOnConnect,
+        onSyncBrandingClick = { viewModel.syncOfficialBranding(confirmedByOwner = true) },
+        onRetryBrandingItem = viewModel::retryBrandingItem,
+        onSendWelcomeClick = viewModel::sendWelcomeExperience,
     )
 }
 
@@ -101,6 +119,10 @@ fun TelegramSetupContent(
     onConnectClick: () -> Unit,
     onDisconnectClick: () -> Unit,
     onConnectWithSecretClick: () -> Unit = {},
+    onApplyBrandingOnConnectChanged: (Boolean) -> Unit = {},
+    onSyncBrandingClick: () -> Unit = {},
+    onRetryBrandingItem: (String) -> Unit = {},
+    onSendWelcomeClick: () -> Unit = {},
 ) {
     val isConnected = state.connectionStatus is TelegramConnectionStatus.Connected
     val isConnecting = state.isConnecting || state.connectionStatus is TelegramConnectionStatus.Connecting
@@ -128,6 +150,7 @@ fun TelegramSetupContent(
     val focusManager = LocalFocusManager.current
     val scrollState = rememberScrollState()
     var showDisconnectDialog by rememberSaveable { mutableStateOf(false) }
+    var showSyncBrandingDialog by rememberSaveable { mutableStateOf(false) }
 
     if (showDisconnectDialog) {
         TARMSAnimatedDialog(
@@ -169,6 +192,51 @@ fun TelegramSetupContent(
         )
     }
 
+    if (showSyncBrandingDialog) {
+        TARMSAnimatedDialog(
+            onDismissRequest = { showSyncBrandingDialog = false },
+            title = "Sync Official Bot Identity?",
+            icon = Icons.Outlined.AutoAwesome,
+            iconTint = MaterialTheme.colorScheme.primary,
+            modifier = Modifier.testTag("telegram_sync_branding_dialog"),
+            body = {
+                Text(
+                    text = "Approve updating your connected Telegram bot via Bot API and verifying every field by read-back:",
+                    style = MaterialTheme.typography.bodyMedium,
+                )
+                Text(
+                    text = "• Name: ${TARMSBrandSystem.BOT_DISPLAY_NAME}\n• Short Description: ${TARMSBrandSystem.OFFICIAL_BOT_SHORT_DESCRIPTION}\n• Profile Photo: JPEG derivative of assets/logo.png (Bot API 9.4 setMyProfilePhoto)\n• Commands: /start, /menu, /controls, /tasks, /status, /voice, /lang, /settings, /help",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                Text(
+                    text = "Manual @BotFather setup remains required for Mini App HTTPS URL (/setmenubutton), and only as fallback (/setuserpic) if a server lacks Bot API 9.4.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            },
+            confirmButton = {
+                TARMSButton(
+                    label = "Approve & Sync",
+                    onClick = {
+                        showSyncBrandingDialog = false
+                        onSyncBrandingClick()
+                    },
+                    style = TarmsButtonStyle.PRIMARY,
+                    testTag = "telegram_sync_branding_confirm_button",
+                )
+            },
+            dismissButton = {
+                TextButton(
+                    onClick = { showSyncBrandingDialog = false },
+                    modifier = Modifier.testTag("telegram_sync_branding_cancel_button"),
+                ) {
+                    Text("Cancel")
+                }
+            },
+        )
+    }
+
     Scaffold(
         topBar = {
             TARMSAppTopBar(
@@ -176,11 +244,12 @@ fun TelegramSetupContent(
                 subtitle = stringResource(R.string.app_name),
                 actions = {
                     Image(
-                        painter = painterResource(id = R.drawable.ic_tarms_emblem),
+                        painter = painterResource(id = TARMSBrandSystem.originalLogoRes),
                         contentDescription = stringResource(R.string.cd_brand_shield),
                         modifier = Modifier
                             .padding(end = 12.dp)
-                            .size(28.dp),
+                            .size(30.dp)
+                            .clip(MaterialTheme.shapes.small),
                     )
                 },
             )
@@ -201,17 +270,18 @@ fun TelegramSetupContent(
             Surface(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .tarmsStaggeredEntrance(0),
+                    .tarmsStaggeredEntrance(0)
+                    .testTag("telegram_original_welcome_banner"),
                 shape = MaterialTheme.shapes.large,
                 color = MaterialTheme.colorScheme.surfaceContainer,
             ) {
                 Image(
-                    painter = painterResource(id = R.drawable.tarms_hero_banner),
-                    contentDescription = stringResource(R.string.cd_brand_shield),
+                    painter = painterResource(id = TARMSBrandSystem.originalWelcomeRes),
+                    contentDescription = "T.A.R.M.S. official welcome artwork",
                     contentScale = ContentScale.Crop,
                     modifier = Modifier
                         .fillMaxWidth()
-                        .height(104.dp)
+                        .height(148.dp)
                         .clip(MaterialTheme.shapes.large),
                 )
             }
@@ -236,6 +306,10 @@ fun TelegramSetupContent(
                         key = "Bot Handle",
                         value = "@${connected.botUsername}",
                         monospaceValue = true,
+                    )
+                    KeyValueRow(
+                        key = "Bot Name",
+                        value = connected.botDisplayName.ifBlank { TARMSBrandSystem.BOT_DISPLAY_NAME },
                     )
                     KeyValueRow(
                         key = "Verified Chat",
@@ -344,6 +418,31 @@ fun TelegramSetupContent(
                         modifier = Modifier.testTag("telegram_chat_id_input"),
                     )
 
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = "Apply official T.A.R.M.S. branding on connect",
+                                style = MaterialTheme.typography.bodyMedium,
+                                fontWeight = FontWeight.Medium,
+                            )
+                            Text(
+                                text = "Syncs & verifies display name, description, short description, profile photo (Bot API 9.4), and commands.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                        Switch(
+                            checked = state.applyOfficialBrandingOnConnect,
+                            onCheckedChange = onApplyBrandingOnConnectChanged,
+                            enabled = !isBusy,
+                            modifier = Modifier.testTag("telegram_auto_branding_switch"),
+                        )
+                    }
+
                     TARMSButton(
                         label = if (isConnecting) {
                             "Verifying Connection…"
@@ -378,6 +477,103 @@ fun TelegramSetupContent(
                 }
             }
 
+            TARMSGlassPanel(
+                modifier = Modifier
+                    .tarmsStaggeredEntrance(3)
+                    .testTag("telegram_branding_panel"),
+            ) {
+                TARMSSectionHeader(
+                    title = "Official Bot Identity & Branding",
+                    iconPainter = painterResource(id = R.drawable.ic_tarms_emblem),
+                )
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                ) {
+                    Image(
+                        painter = painterResource(id = TARMSBrandSystem.originalLogoRes),
+                        contentDescription = "T.A.R.M.S. official logo",
+                        contentScale = ContentScale.Fit,
+                        modifier = Modifier
+                            .size(48.dp)
+                            .clip(MaterialTheme.shapes.medium)
+                            .testTag("telegram_original_logo_image"),
+                    )
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = TARMSBrandSystem.BOT_DISPLAY_NAME,
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.SemiBold,
+                        )
+                        Text(
+                            text = TARMSBrandSystem.FOUNDER_CREDIT,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.primary,
+                        )
+                    }
+                }
+                KeyValueRow(
+                    key = "Short Summary",
+                    value = TARMSBrandSystem.OFFICIAL_BOT_SHORT_DESCRIPTION,
+                )
+
+                if (isConnected) {
+                    HorizontalDivider(modifier = Modifier.padding(vertical = 4.dp))
+                    state.brandingReport.allItems.forEach { item ->
+                        BrandingStatusRow(
+                            item = item,
+                            canRetry = !isBusy && !state.isSyncingBranding &&
+                                item.status == BrandingSyncStatus.FAILED &&
+                                item.key != "welcome" &&
+                                item.key != "mini_app",
+                            onRetry = { onRetryBrandingItem(item.key) },
+                        )
+                    }
+                    state.brandingReport.verifiedAtEpochMs?.let { ts ->
+                        val formatted = SimpleDateFormat("yyyy-MM-dd HH:mm", Locale.US).format(Date(ts))
+                        KeyValueRow(
+                            key = "Last Verified",
+                            value = formatted,
+                            monospaceValue = true,
+                        )
+                    }
+                    TARMSButton(
+                        label = if (state.isSyncingBranding) {
+                            "Syncing Official Branding…"
+                        } else {
+                            "Sync Official T.A.R.M.S. Branding"
+                        },
+                        onClick = { showSyncBrandingDialog = true },
+                        enabled = !isBusy && !state.isSyncingBranding,
+                        isLoading = state.isSyncingBranding,
+                        icon = Icons.Outlined.Sync,
+                        modifier = Modifier.fillMaxWidth(),
+                        testTag = "telegram_sync_branding_button",
+                    )
+                    TARMSButton(
+                        label = if (state.isSendingWelcome) {
+                            "Sending Welcome Card…"
+                        } else {
+                            "Send Welcome Experience"
+                        },
+                        onClick = onSendWelcomeClick,
+                        style = TarmsButtonStyle.SECONDARY,
+                        enabled = !isBusy && !state.isSendingWelcome,
+                        isLoading = state.isSendingWelcome,
+                        icon = Icons.Outlined.AutoAwesome,
+                        modifier = Modifier.fillMaxWidth(),
+                        testTag = "telegram_send_welcome_button",
+                    )
+                } else {
+                    Text(
+                        text = "Bot profile photo uploads automatically via Bot API 9.4 setMyProfilePhoto (JPEG derivative of assets/logo.png) with @BotFather /setuserpic fallback on older servers. Mini App HTTPS URL (mini-app/) still requires @BotFather /setmenubutton.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+            }
+
             if (state.validationError != null) {
                 TARMSErrorState(
                     title = "Connection Failed",
@@ -393,6 +589,60 @@ fun TelegramSetupContent(
             }
 
             Spacer(modifier = Modifier.height(12.dp))
+        }
+    }
+}
+
+@Composable
+private fun BrandingStatusRow(
+    item: BrandingItemResult,
+    canRetry: Boolean = false,
+    onRetry: () -> Unit = {},
+) {
+    val tone = when (item.status) {
+        BrandingSyncStatus.SUCCESS -> StatusTone.SUCCESS
+        BrandingSyncStatus.FAILED -> StatusTone.ERROR
+        BrandingSyncStatus.OWNER_ACTION_REQUIRED,
+        BrandingSyncStatus.NOT_SUPPORTED_BY_BOT_API,
+        -> StatusTone.WARNING
+        BrandingSyncStatus.NOT_RUN -> StatusTone.NEUTRAL
+    }
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .testTag("branding_item_${item.key}"),
+        verticalArrangement = Arrangement.spacedBy(2.dp),
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text(
+                text = item.label,
+                style = MaterialTheme.typography.bodyMedium,
+                fontWeight = FontWeight.Medium,
+                modifier = Modifier.weight(1f),
+            )
+            TARMSStatusIndicator(
+                label = item.status.name,
+                tone = tone,
+            )
+        }
+        Text(
+            text = item.detail,
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        if (canRetry) {
+            TextButton(
+                onClick = onRetry,
+                modifier = Modifier
+                    .minimumInteractiveComponentSize()
+                    .testTag("branding_retry_${item.key}"),
+            ) {
+                Text("Retry ${item.label}")
+            }
         }
     }
 }

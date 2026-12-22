@@ -13,9 +13,40 @@
 
   function applyTelegramTheme() {
     if (!tg || !tg.themeParams) return;
+    const root = document.documentElement;
     if (tg.themeParams.hint_color) {
-      document.documentElement.style.setProperty("--tg-hint", tg.themeParams.hint_color);
+      root.style.setProperty("--tg-hint", tg.themeParams.hint_color);
     }
+    if (tg.themeParams.button_color) {
+      root.style.setProperty("--tg-accent", tg.themeParams.button_color);
+    }
+    if (tg.themeParams.bg_color) {
+      root.style.setProperty("--tg-bg", tg.themeParams.bg_color);
+    }
+    if (tg.themeParams.text_color) {
+      root.style.setProperty("--tg-text", tg.themeParams.text_color);
+    }
+    if (tg.themeParams.secondary_bg_color) {
+      root.style.setProperty("--tg-secondary-bg", tg.themeParams.secondary_bg_color);
+    }
+    if (tg.themeParams.button_text_color) {
+      root.style.setProperty("--tg-btn-text", tg.themeParams.button_text_color);
+    }
+    if (tg.colorScheme === "light" || tg.colorScheme === "dark") {
+      document.body.dataset.colorScheme = tg.colorScheme;
+    }
+  }
+
+  function setRuntimeAlert(message) {
+    const alertEl = document.getElementById("runtime-alert");
+    if (!alertEl) return;
+    if (!message) {
+      alertEl.hidden = true;
+      alertEl.textContent = "";
+      return;
+    }
+    alertEl.hidden = false;
+    alertEl.textContent = message;
   }
 
   function updateStatusPill() {
@@ -23,8 +54,10 @@
     if (!navigator.onLine) {
       pill.textContent = "Offline";
       pill.className = "status-pill offline";
+      setRuntimeAlert("You are offline. Command payloads cannot be sent to Telegram until connection returns.");
       return;
     }
+    setRuntimeAlert("");
     if (tg) {
       pill.textContent = "Telegram WebApp";
       pill.className = "status-pill live";
@@ -42,8 +75,10 @@
       ["Hosting Status", "Deployment-ready bundle (NOT DEPLOYED)"],
       ["Network", navigator.onLine ? "Online" : "Offline"],
       ["Telegram WebApp SDK", tg ? `Available (v${tg.version || "unknown"})` : "Not running inside Telegram"],
-      ["initData Present", tg && tg.initData ? "Yes (verify HMAC server-side)" : "No (preview mode)"],
+      ["Color Scheme", (tg && tg.colorScheme) || "dark (default)"],
+      ["initData Present", tg && tg.initData ? "Yes (verify HMAC server-side before trusting)" : "No (preview mode)"],
       ["initData Verifier", "Ready in backend/src/security.js"],
+      ["Auth Trust Model", "Client user IDs never trusted; server HMAC-SHA256 required"],
       ["Viewport", `${window.innerWidth}×${viewportHeight}`],
       ["Reduced Motion", document.body.classList.contains("reduced-motion") ? "Enabled" : "Disabled"],
     ];
@@ -58,7 +93,7 @@
     });
   }
 
-  // Telegram WebApp SDK initialization (ready, expand, themeParams, BackButton, viewportChanged)
+  // Telegram WebApp SDK initialization (ready, expand, themeParams, BackButton, viewport/safe-area events)
   if (tg) {
     tg.ready();
     tg.expand();
@@ -66,6 +101,8 @@
     if (typeof tg.onEvent === "function") {
       tg.onEvent("themeChanged", applyTelegramTheme);
       tg.onEvent("viewportChanged", renderDiagnostics);
+      tg.onEvent("safeAreaChanged", renderDiagnostics);
+      tg.onEvent("contentSafeAreaChanged", renderDiagnostics);
     }
     if (tg.BackButton) {
       tg.BackButton.onClick(() => {
@@ -103,7 +140,12 @@
     }
     if (tg && tg.MainButton) {
       if (target === "ai") {
-        tg.MainButton.setText("SEND COMMAND");
+        tg.MainButton.setText(navigator.onLine ? "SEND COMMAND" : "OFFLINE");
+        if (navigator.onLine && typeof tg.MainButton.enable === "function") {
+          tg.MainButton.enable();
+        } else if (!navigator.onLine && typeof tg.MainButton.disable === "function") {
+          tg.MainButton.disable();
+        }
         tg.MainButton.show();
       } else {
         tg.MainButton.hide();
@@ -133,10 +175,20 @@
     });
     if (tg && typeof tg.sendData === "function") {
       try {
+        if (tg.MainButton && typeof tg.MainButton.showProgress === "function") {
+          tg.MainButton.showProgress(true);
+        }
         tg.sendData(payload);
+        setRuntimeAlert("");
         outputEl.textContent = `Sent to Telegram bot: "${clean}"`;
       } catch (_) {
-        outputEl.textContent = "Could not send payload through Telegram WebApp. Please try again from chat.";
+        const msg = "Could not send payload through Telegram WebApp. Please try again from chat.";
+        setRuntimeAlert(msg);
+        outputEl.textContent = msg;
+      } finally {
+        if (tg.MainButton && typeof tg.MainButton.hideProgress === "function") {
+          tg.MainButton.hideProgress();
+        }
       }
     } else {
       outputEl.textContent = `Local preview only — prepared payload for bot: "${clean}" (not executed).`;

@@ -213,6 +213,12 @@ data class SetMyShortDescriptionRequestDto(
 )
 
 @Serializable
+data class UserProfilePhotosDto(
+    @SerialName("total_count")
+    val totalCount: Int = 0,
+)
+
+@Serializable
 data class SentTelegramMessageDto(
     @SerialName("message_id")
     val messageId: Long = 0L,

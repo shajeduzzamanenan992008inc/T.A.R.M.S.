@@ -1524,16 +1524,42 @@ export class TelegramPoller {
     this.offset = 0;
     this.running = false;
     this.timer = null;
+    this.inFlight = false;
+    this.consecutiveFailures = 0;
+    this.totalRetries = 0;
+    this.maxBackoffMs = Number(opts.maxBackoffMs || 60_000);
+    this.health = {
+      state: 'OFFLINE',
+      lastSuccessfulPollEpochMs: null,
+      consecutiveFailures: 0,
+      totalRetries: 0,
+      lastError: null,
+    };
+  }
+
+  getHealth() {
+    return { ...this.health };
+  }
+
+  computeBackoffMs(attempt, jitterFn = Math.random) {
+    const base = Math.max(250, Number(this.intervalMs || 2000));
+    const max = Math.max(base, Number(this.maxBackoffMs || 60_000));
+    const shift = Math.min(Math.max(0, attempt - 1), 10);
+    const raw = Math.min(base * (2 ** shift), max);
+    const jitter = ((Math.min(1, Math.max(0, jitterFn())) * 2) - 1) * 0.25;
+    return Math.min(max, Math.max(base, Math.round(raw * (1 + jitter))));
   }
 
   start() {
     if (this.running || !this.botToken) return;
     this.running = true;
-    this.scheduleNext();
+    this.health.state = 'CONNECTING';
+    this.scheduleNext(0);
   }
 
   stop() {
     this.running = false;
+    this.health.state = 'OFFLINE';
     if (this.timer) {
       clearTimeout(this.timer);
       this.timer = null;
@@ -1541,29 +1567,93 @@ export class TelegramPoller {
   }
 
   async pollOnce() {
-    const res = await this.gatewayService.callTelegramApi(
-      this.botToken,
-      `getUpdates?offset=${this.offset}&timeout=15&allowed_updates=${encodeURIComponent(JSON.stringify(['message', 'callback_query']))}`,
-    );
-    if (!res.ok || !res.json?.ok || !Array.isArray(res.json.result)) return;
-    for (const update of res.json.result) {
-      if (typeof update.update_id === 'number' && update.update_id >= this.offset) {
-        this.offset = update.update_id + 1;
+    if (this.inFlight) {
+      return { ok: true, skippedOverlap: true };
+    }
+    this.inFlight = true;
+    try {
+      const res = await this.gatewayService.callTelegramApi(
+        this.botToken,
+        `getUpdates?offset=${this.offset}&timeout=15&allowed_updates=${encodeURIComponent(JSON.stringify(['message', 'callback_query']))}`,
+      );
+      if (!res.ok || !res.json?.ok || !Array.isArray(res.json.result)) {
+        const status = Number(res.status || res.json?.error_code || 0);
+        if (status === 401 || status === 403) {
+          this.health = {
+            ...this.health,
+            state: 'OFFLINE',
+            lastError: `Telegram auth rejected (HTTP ${status})`,
+          };
+          this.stop();
+          return { ok: false, shouldStop: true, status };
+        }
+        const retryAfterSec = Number(res.json?.parameters?.retry_after || 0);
+        const retryAfterMs = status === 429 && retryAfterSec > 0
+          ? Math.min(retryAfterSec * 1000, 120_000)
+          : null;
+        this.consecutiveFailures += 1;
+        this.totalRetries += 1;
+        this.health = {
+          ...this.health,
+          state: 'RECONNECTING',
+          consecutiveFailures: this.consecutiveFailures,
+          totalRetries: this.totalRetries,
+          lastError: status ? `Telegram polling error (HTTP ${status})` : 'Telegram polling transient error',
+        };
+        return { ok: false, status, retryAfterMs };
       }
-      await this.gatewayService.handleTelegramUpdate(update);
+      for (const update of res.json.result) {
+        if (typeof update.update_id === 'number' && update.update_id >= this.offset) {
+          this.offset = update.update_id + 1;
+        }
+        await this.gatewayService.handleTelegramUpdate(update);
+      }
+      const wasRecovering = this.consecutiveFailures > 0;
+      this.consecutiveFailures = 0;
+      this.health = {
+        ...this.health,
+        state: wasRecovering ? 'RECOVERING' : 'ONLINE',
+        lastSuccessfulPollEpochMs: Date.now(),
+        consecutiveFailures: 0,
+        lastError: null,
+      };
+      if (wasRecovering) {
+        this.health.state = 'ONLINE';
+      }
+      return { ok: true, count: res.json.result.length };
+    } catch (err) {
+      this.consecutiveFailures += 1;
+      this.totalRetries += 1;
+      this.health = {
+        ...this.health,
+        state: 'RECONNECTING',
+        consecutiveFailures: this.consecutiveFailures,
+        totalRetries: this.totalRetries,
+        lastError: String(err?.message || 'Network interruption during polling').slice(0, 180),
+      };
+      return { ok: false, error: this.health.lastError };
+    } finally {
+      this.inFlight = false;
     }
   }
 
-  scheduleNext() {
+  scheduleNext(delayOverrideMs = null) {
     if (!this.running) return;
+    const waitMs = delayOverrideMs !== null ? delayOverrideMs : this.intervalMs;
     this.timer = setTimeout(async () => {
+      let nextDelay = this.intervalMs;
       try {
-        await this.pollOnce();
+        const outcome = await this.pollOnce();
+        if (outcome?.shouldStop) return;
+        if (outcome && outcome.ok === false) {
+          nextDelay = outcome.retryAfterMs || this.computeBackoffMs(this.consecutiveFailures);
+        }
       } catch {
+        nextDelay = this.computeBackoffMs(Math.max(1, this.consecutiveFailures));
       } finally {
-        this.scheduleNext();
+        if (this.running) this.scheduleNext(nextDelay);
       }
-    }, this.intervalMs);
+    }, waitMs);
     this.timer.unref?.();
   }
 }

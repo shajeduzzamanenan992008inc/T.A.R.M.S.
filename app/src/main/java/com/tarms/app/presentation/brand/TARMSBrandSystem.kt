@@ -98,19 +98,40 @@ object TARMSBrandSystem {
     const val FULL_NAME: String = "Telegram-based Android Remote Management System"
     const val TAGLINE: String = "Your Intelligent Android Command Platform"
     const val FOUNDER_CREDIT: String = "Founder & Builder: Shajeduzzaman Enan"
-    const val BOT_DISPLAY_NAME: String = "T.A.R.M.S."
+    const val BOT_DISPLAY_NAME: String = "T.A.R.M.S. | AI Control System"
     const val OFFICIAL_BOT_DESCRIPTION: String =
-        "T.A.R.M.S. — Your Intelligent Android Command Platform. Execute authorized Android controls safely via English, Bangla, or Banglish commands. Founder & Builder: Shajeduzzaman Enan."
+        "T.A.R.M.S. — Your intelligent personal Android command and automation assistant over Telegram. Supports owner-approved AI command interpretation, voice interaction, an interactive Command Center, live task status, and multilingual communication (English, বাংলা, Banglish). Every action is strictly gated by owner authorization and Android permissions. Founder & Builder: Shajeduzzaman Enan."
     const val OFFICIAL_BOT_SHORT_DESCRIPTION: String =
-        "Authorized AI-powered Android remote command platform by Shajeduzzaman Enan."
+        "T.A.R.M.S. AI Control — Voice, Automation & Android Intelligence. Owner-gated Telegram command assistant."
+
+    // Official Telegram Bot API field limits
+    const val TELEGRAM_MAX_BOT_NAME_CHARS: Int = 64
+    const val TELEGRAM_MAX_BOT_DESCRIPTION_CHARS: Int = 512
+    const val TELEGRAM_MAX_BOT_SHORT_DESCRIPTION_CHARS: Int = 120
+    const val TELEGRAM_MAX_COMMAND_DESCRIPTION_CHARS: Int = 256
+
+    // Verified SHA-256 digests of preserved original assets (never modified)
+    const val ORIGINAL_LOGO_SHA256: String =
+        "f58c1719791c1012f3d14b792e31cc98237cce2315c299e72c2fd23662d6d70a"
+    const val ORIGINAL_WELCOME_SHA256: String =
+        "7be911fa84ae393446b48ad8f6a308452946c560e4c2d7560f2ad6a1bba006a3"
+    const val BOT_AVATAR_DERIVATIVE_SHA256: String =
+        "fe73c5946b3e4ccda55ab293cd112a600761fbc78731f83a93120c4b5087df33"
 
     // Official bundled media references (originals in assets/ remain untouched)
+    @DrawableRes val originalLogoRes: Int = R.drawable.tarms_original_logo
+    @DrawableRes val originalWelcomeRes: Int = R.drawable.tarms_original_welcome
     @DrawableRes val logoEmblemRes: Int = R.drawable.tarms_logo_emblem
     @DrawableRes val logoWordmarkRes: Int = R.drawable.tarms_logo_wordmark
     @DrawableRes val heroBannerRes: Int = R.drawable.tarms_hero_banner
-    @RawRes val telegramWelcomePhotoRes: Int = R.raw.tarms_telegram_welcome
-    const val WELCOME_PHOTO_FILENAME: String = "tarms-welcome.jpg"
-    const val WELCOME_PHOTO_MIME: String = "image/jpeg"
+    // Exact byte-for-byte copy of assets/tarms-welcome.png (supported directly by Telegram sendPhoto)
+    @RawRes val telegramWelcomePhotoRes: Int = R.raw.tarms_telegram_welcome_original
+    const val WELCOME_PHOTO_FILENAME: String = "tarms-welcome.png"
+    const val WELCOME_PHOTO_MIME: String = "image/png"
+    // Separate JPEG derivative of assets/logo.png required by Bot API 9.4 InputProfilePhotoStatic
+    @RawRes val telegramBotAvatarRes: Int = R.raw.tarms_bot_avatar
+    const val BOT_AVATAR_FILENAME: String = "tarms-logo.jpg"
+    const val BOT_AVATAR_MIME: String = "image/jpeg"
     const val TELEGRAM_MAX_PHOTO_BYTES: Long = 10L * 1024L * 1024L
 
     // Canonical OMEGA Cosmic semantic tokens

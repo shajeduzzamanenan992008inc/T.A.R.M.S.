@@ -209,7 +209,7 @@ class TelegramUltraExperienceTest {
         server.takeRequest() // getUpdates
         val photoReq = server.takeRequest()
         assertTrue(photoReq.path!!.contains("/sendPhoto"))
-        assertTrue(photoReq.body.readUtf8().contains("tarms-welcome.jpg"))
+        assertTrue(photoReq.body.readUtf8().contains("tarms-welcome.png"))
     }
 
     @Test

@@ -9,6 +9,7 @@ import com.tarms.app.intelligence.cloud.CloudProviderResult
 import com.tarms.app.intelligence.cloud.DisabledCloudCommandIntelligenceProvider
 import com.tarms.app.intelligence.lid.HybridLanguageIdentifier
 import com.tarms.app.security.validation.SecurityValidator
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -67,6 +68,8 @@ class CommandPipeline @Inject constructor(
         isTelegramConnected: Boolean,
         onProcessed: (suspend (commandId: String, telegramUpdateId: Long?) -> Unit)? = null,
         responseSender: (suspend (chatId: String, message: String) -> Unit)? = null,
+        resultSender: (suspend (chatId: String, record: CommandExecutionRecord) -> Unit)? = null,
+        onResponseError: ((commandId: String, errorMessage: String) -> Unit)? = null,
     ): CommandExecutionRecord {
         val statusHistory = mutableListOf<CommandStatus>()
         fun transition(status: CommandStatus) {
@@ -132,13 +135,15 @@ class CommandPipeline @Inject constructor(
             appendRecord(rejectedRecord)
 
             if (authResult !is CommandValidationResult.Unauthorized &&
-                authResult !is CommandValidationResult.Duplicate &&
-                responseSender != null
+                authResult !is CommandValidationResult.Duplicate
             ) {
-                val reply = formatTelegramReply(rejectedRecord)
-                runCatching {
-                    responseSender(authorizedChatId, securityValidator.redactSecrets(reply))
-                }
+                dispatchReply(
+                    authorizedChatId = authorizedChatId,
+                    record = rejectedRecord,
+                    responseSender = responseSender,
+                    resultSender = resultSender,
+                    onResponseError = onResponseError,
+                )
             }
             return rejectedRecord
         }
@@ -251,6 +256,7 @@ class CommandPipeline @Inject constructor(
                 validator.markProcessed(command.commandId, command.telegramUpdateId)
                 onProcessed?.invoke(command.commandId, command.telegramUpdateId)
                 transition(CommandStatus.EXECUTING)
+                val execStartMs = timeProvider.nowEpochMs()
                 val outcome = try {
                     when (val action = translated.action) {
                         CommandAction.ShowCommandHistory -> buildHistoryOutcome()
@@ -288,6 +294,8 @@ class CommandPipeline @Inject constructor(
                             result
                         }
                     }
+                } catch (c: CancellationException) {
+                    throw c
                 } catch (e: Exception) {
                     ExecutionOutcome(
                         status = CommandStatus.FAILED,
@@ -295,6 +303,12 @@ class CommandPipeline @Inject constructor(
                             e.message ?: "Unexpected command execution error.",
                         ),
                     )
+                }
+                val execEndMs = timeProvider.nowEpochMs()
+                val executionDurationMs = if (execEndMs >= execStartMs && execStartMs > 0L) {
+                    (execEndMs - execStartMs)
+                } else {
+                    null
                 }
                 transition(outcome.status)
                 CommandExecutionRecord(
@@ -306,11 +320,12 @@ class CommandPipeline @Inject constructor(
                     status = outcome.status,
                     resultMessage = securityValidator.redactSecrets(outcome.message),
                     statusHistory = statusHistory.toList(),
-                    timestampEpochMs = timeProvider.nowEpochMs(),
+                    timestampEpochMs = execEndMs,
                     outcomeCode = outcome.outcomeCode,
                     languageTag = understanding.languageTag,
                     translationSource = translationSource,
                     requiresConfirmation = translated.requiresConfirmation || outcome.requiresUserInteraction,
+                    executionDurationMs = executionDurationMs,
                 )
             }
             is CommandValidationResult.Unauthorized,
@@ -335,12 +350,13 @@ class CommandPipeline @Inject constructor(
 
         appendRecord(record)
 
-        if (responseSender != null) {
-            val reply = formatTelegramReply(record)
-            runCatching {
-                responseSender(authorizedChatId, securityValidator.redactSecrets(reply))
-            }
-        }
+        dispatchReply(
+            authorizedChatId = authorizedChatId,
+            record = record,
+            responseSender = responseSender,
+            resultSender = resultSender,
+            onResponseError = onResponseError,
+        )
 
         return record
         } finally {
@@ -381,6 +397,31 @@ class CommandPipeline @Inject constructor(
         }
     }
 
+    private suspend fun dispatchReply(
+        authorizedChatId: String,
+        record: CommandExecutionRecord,
+        responseSender: (suspend (chatId: String, message: String) -> Unit)?,
+        resultSender: (suspend (chatId: String, record: CommandExecutionRecord) -> Unit)?,
+        onResponseError: ((commandId: String, errorMessage: String) -> Unit)?,
+    ) {
+        if (resultSender == null && responseSender == null) return
+        try {
+            if (resultSender != null) {
+                resultSender(authorizedChatId, record)
+            } else if (responseSender != null) {
+                val reply = formatTelegramReply(record)
+                responseSender(authorizedChatId, securityValidator.redactSecrets(reply))
+            }
+        } catch (c: CancellationException) {
+            throw c
+        } catch (e: Exception) {
+            val safeError = securityValidator.redactSecrets(
+                e.message ?: "Unexpected error delivering command reply.",
+            )
+            onResponseError?.invoke(record.commandId, safeError)
+        }
+    }
+
     private fun formatTelegramReply(record: CommandExecutionRecord): String {
         val codeSuffix = record.outcomeCode?.takeIf { it.isNotBlank() && it != record.status.name }
             ?.let { " / $it" }
@@ -410,7 +451,11 @@ class CommandPipeline @Inject constructor(
             return ExecutionOutcome(CommandStatus.SUCCESS, "No command history recorded in this session yet.")
         }
         val lines = recent.mapIndexed { idx, rec ->
-            "${idx + 1}. [${rec.status.name}] ${rec.actionName} — ${rec.sanitizedCommandText.take(40)}"
+            val preview = TelegramMessageTemplates.maskSensitivePreview(rec.sanitizedCommandText.take(40))
+            val durSuffix = TelegramMessageTemplates.formatDurationMs(rec.executionDurationMs)
+                ?.let { " ($it)" }
+                .orEmpty()
+            "${idx + 1}. [${rec.status.name}] ${rec.actionName}$durSuffix — $preview"
         }.joinToString("\n")
         return ExecutionOutcome(
             status = CommandStatus.SUCCESS,

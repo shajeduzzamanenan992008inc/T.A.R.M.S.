@@ -38,7 +38,30 @@ class TarmsWorkScheduler @Inject constructor(
         )
     }
 
+    fun updateTelegramRecoverySchedule(enabled: Boolean) {
+        val wm = WorkManager.getInstance(context)
+        if (!enabled) {
+            wm.cancelUniqueWork(UNIQUE_TELEGRAM_RECOVERY_WORK)
+            return
+        }
+        val constraints = Constraints.Builder()
+            .setRequiredNetworkType(NetworkType.CONNECTED)
+            .build()
+        val request = PeriodicWorkRequestBuilder<TelegramAvailabilityRecoveryWorker>(
+            repeatInterval = 15,
+            repeatIntervalTimeUnit = TimeUnit.MINUTES,
+        )
+            .setConstraints(constraints)
+            .build()
+        wm.enqueueUniquePeriodicWork(
+            UNIQUE_TELEGRAM_RECOVERY_WORK,
+            ExistingPeriodicWorkPolicy.KEEP,
+            request,
+        )
+    }
+
     companion object {
         const val UNIQUE_TELEMETRY_WORK = "tarms_periodic_telemetry_report"
+        const val UNIQUE_TELEGRAM_RECOVERY_WORK = "tarms_telegram_availability_recovery"
     }
 }

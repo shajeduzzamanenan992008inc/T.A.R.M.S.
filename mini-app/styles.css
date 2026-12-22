@@ -106,6 +106,16 @@ html, body {
   color: var(--text);
   margin-bottom: 12px;
 }
+.alert-banner {
+  background: rgba(255, 82, 107, 0.14);
+  border: 1px solid rgba(255, 82, 107, 0.55);
+  border-radius: 14px;
+  padding: 10px 13px;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--text);
+  margin-bottom: 12px;
+}
 
 .tab-bar {
   display: flex;

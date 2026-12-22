@@ -148,7 +148,12 @@ class KeyboardImeLayoutRobolectricTest {
             .performScrollTo()
             .assertIsDisplayed()
             .getUnclippedBoundsInRoot()
-        assertTrue(chatBounds.top >= tokenBounds.bottom)
+        val tokenBoundsAfterScroll = composeRule.onNodeWithTag("telegram_bot_token_input")
+            .getUnclippedBoundsInRoot()
+        assertTrue(
+            "Expected Chat ID input (top=${chatBounds.top}) below Bot Token input (bottom=${tokenBoundsAfterScroll.bottom})",
+            chatBounds.top >= tokenBoundsAfterScroll.bottom,
+        )
 
         // Connect button remains reachable and interactive with keyboard open
         composeRule.onNodeWithTag("telegram_connect_button")
