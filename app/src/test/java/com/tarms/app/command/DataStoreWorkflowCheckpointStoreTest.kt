@@ -6,6 +6,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
@@ -57,6 +58,9 @@ class DataStoreWorkflowCheckpointStoreTest {
                 prefs.workflowCheckpointJsonFlow.first { !it.isNullOrBlank() }
             }
 
+            // Allow async flush to complete before testing hydration.
+            delay(100)
+
             // Simulate a fresh store instance after process restart sharing the same DataStore.
             val restartedStore = DataStoreWorkflowCheckpointStore(prefs = prefs, json = json, ioScope = ioScope)
             assertNull(restartedStore.load())
@@ -78,7 +82,7 @@ class DataStoreWorkflowCheckpointStoreTest {
 
     @Test
     fun hydrateFailsClosedAndWipesCorruptJson() = runBlocking {
-        val ioScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+        val ioScope = CoroutineScope(SupervisorJob() + Dispatchers.Unconfined)
         try {
             val prefs = createPrefs(ioScope, "corrupt_checkpoint.preferences_pb")
             prefs.saveWorkflowCheckpointJson("{broken json payload!!!")

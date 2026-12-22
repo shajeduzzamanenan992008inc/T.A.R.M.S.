@@ -14,7 +14,9 @@ import com.tarms.app.security.vault.TelegramCredentials
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.test.TestDispatcher
 import kotlinx.coroutines.test.runTest
+import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.serialization.json.Json
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
@@ -114,6 +116,7 @@ class Telegram24x7AvailabilityTest {
             override suspend fun execute(action: CommandAction): ExecutionOutcome =
                 ExecutionOutcome(CommandStatus.SUCCESS, "Battery: 88%", outcomeCode = OutcomeCodes.SUCCESS)
         },
+        testDispatcher: TestDispatcher = UnconfinedTestDispatcher(),
     ): TelegramCommandPoller {
         val pipeline = CommandPipeline(
             translator = LocalNaturalLanguageCommandTranslator(),
@@ -132,6 +135,7 @@ class Telegram24x7AvailabilityTest {
             json = json,
         ).apply {
             telegramApiBaseUrl = server.url("/").toString().trimEnd('/')
+            this.testScope = CoroutineScope(SupervisorJob() + testDispatcher)
         }
     }
 
@@ -146,7 +150,7 @@ class Telegram24x7AvailabilityTest {
     @Test
     fun `simulated 72-hour continuous polling shows zero daily cutoff and accurate uptime`() = runTest {
         seedConnected()
-        val poller = buildPoller()
+        val poller = buildPoller(testDispatcher = UnconfinedTestDispatcher())
         try {
             val startMs = clockMs.get()
             // Simulate 100 polls spanning 72+ hours (45 min intervals) with zero artificial cutoff.
@@ -177,7 +181,7 @@ class Telegram24x7AvailabilityTest {
     @Test
     fun `repeated interruptions recover cleanly with overflow-safe bounded exponential backoff and jitter`() = runTest {
         seedConnected()
-        val poller = buildPoller()
+        val poller = buildPoller(testDispatcher = UnconfinedTestDispatcher())
         try {
             // Validate backoff bounds across extreme attempt counts (no integer overflow).
             val attempt1 = poller.computeBackoffWithJitterMs(baseMs = 2_000L, attempt = 1, maxMs = 60_000L)
@@ -212,7 +216,7 @@ class Telegram24x7AvailabilityTest {
     @Test
     fun `network connectivity callback transitions health state honestly without spawning duplicate pollers`() = runTest {
         seedConnected()
-        val poller = buildPoller()
+        val poller = buildPoller(testDispatcher = UnconfinedTestDispatcher())
         try {
             poller.onNetworkConnectivityChanged(false)
             assertEquals(false, poller.healthSnapshot.value.networkAvailable)
@@ -229,7 +233,7 @@ class Telegram24x7AvailabilityTest {
     @Test
     fun `handles HTTP 429 and HTTP 200 JSON error_code 429 honoring retry_after`() = runTest {
         seedConnected()
-        val poller = buildPoller()
+        val poller = buildPoller(testDispatcher = UnconfinedTestDispatcher())
         try {
             server.enqueue(
                 MockResponse()
@@ -259,7 +263,7 @@ class Telegram24x7AvailabilityTest {
     @Test
     fun `stops fail-closed on HTTP 401 and JSON error_code 403 inside HTTP 200 without leaking token`() = runTest {
         seedConnected()
-        val poller = buildPoller()
+        val poller = buildPoller(testDispatcher = UnconfinedTestDispatcher())
         try {
             server.enqueue(MockResponse().setResponseCode(401).setBody("""{"ok":false,"error_code":401,"description":"Unauthorized"}"""))
             val res401 = poller.pollOnce()
@@ -282,12 +286,13 @@ class Telegram24x7AvailabilityTest {
         seedConnected()
         val execCount = AtomicInteger(0)
         val poller1 = buildPoller(
-            object : AndroidActionExecutor {
+            executor = object : AndroidActionExecutor {
                 override suspend fun execute(action: CommandAction): ExecutionOutcome {
                     execCount.incrementAndGet()
                     return ExecutionOutcome(CommandStatus.SUCCESS, "Battery: 73%")
                 }
             },
+            testDispatcher = UnconfinedTestDispatcher(),
         )
         try {
             server.enqueue(singleTextUpdate(501L, 1L, "battery status"))
@@ -302,12 +307,13 @@ class Telegram24x7AvailabilityTest {
             poller1.resetHydrationForTest()
             val restartedExecCount = AtomicInteger(0)
             val poller2 = buildPoller(
-                object : AndroidActionExecutor {
+                executor = object : AndroidActionExecutor {
                     override suspend fun execute(action: CommandAction): ExecutionOutcome {
                         restartedExecCount.incrementAndGet()
                         return ExecutionOutcome(CommandStatus.SUCCESS, "should not re-run")
                     }
                 },
+                testDispatcher = UnconfinedTestDispatcher(),
             )
             // First sendMessage flushes pending reply, then getUpdates returns duplicate update_id 501.
             server.enqueue(okSendMessageResponse(900L))
@@ -332,7 +338,7 @@ class Telegram24x7AvailabilityTest {
     @Test
     fun `pending reply queue capacity transparently records permanent failure instead of silently dropping`() = runTest {
         seedConnected()
-        val poller = buildPoller()
+        val poller = buildPoller(testDispatcher = UnconfinedTestDispatcher())
         try {
             // Deliver 21 failing updates in a single poll so queue eviction past MAX_PENDING_REPLIES (20) is deterministic.
             val updatesJson = (1..21).joinToString(",") { i ->
@@ -364,7 +370,7 @@ class Telegram24x7AvailabilityTest {
     @Test
     fun `LRU delivery state tracking stays bounded and preserves newest commands`() = runTest {
         seedConnected()
-        val poller = buildPoller()
+        val poller = buildPoller(testDispatcher = UnconfinedTestDispatcher())
         try {
             // Process 140 commands (> MAX_TRACKED_COMMAND_DELIVERY_STATES = 128).
             repeat(140) { i ->
@@ -383,7 +389,7 @@ class Telegram24x7AvailabilityTest {
     @Test
     fun `long-running timestamp math handles Long MAX_VALUE overflow and clock rollback safely`() = runTest {
         seedConnected()
-        val poller = buildPoller()
+        val poller = buildPoller(testDispatcher = UnconfinedTestDispatcher())
         try {
             assertEquals(Long.MAX_VALUE, poller.safeAddEpochMs(Long.MAX_VALUE - 500L, 10_000L))
             assertEquals(1_000L, poller.safeAddEpochMs(1_000L, -500L))
@@ -404,7 +410,7 @@ class Telegram24x7AvailabilityTest {
     @Test
     fun `stop shuts down cleanly and transitions health state to OFFLINE`() = runTest {
         seedConnected()
-        val poller = buildPoller()
+        val poller = buildPoller(testDispatcher = UnconfinedTestDispatcher())
         poller.start()
         // Calling start again must be a safe no-op without spawning duplicate poller.
         poller.start()
@@ -483,7 +489,7 @@ class Telegram24x7AvailabilityTest {
     @Test
     fun `existing command result delivery preserves HTML parse error plain-text fallback`() = runTest {
         seedConnected()
-        val poller = buildPoller()
+        val poller = buildPoller(testDispatcher = UnconfinedTestDispatcher())
         try {
             server.enqueue(singleTextUpdate(1L, 1L, "battery status"))
             server.enqueue(

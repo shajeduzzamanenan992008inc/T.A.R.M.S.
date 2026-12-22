@@ -267,7 +267,10 @@ class TelegramCommandPoller private constructor(
     internal var reducedMotionForTelegram: Boolean = false
     internal var customWelcomePhotoLoaderForTest: (() -> ByteArray?)? = null
 
+    internal var testScope: CoroutineScope? = null
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val effectiveScope: CoroutineScope
+        get() = testScope ?: scope
     private var pollingJob: Job? = null
     private val stateMutex = Mutex()
     private val pollMutex = Mutex()
@@ -400,7 +403,7 @@ class TelegramCommandPoller private constructor(
             isPollingActive = true,
             recoveryStatus = "Connecting to Telegram Bot API",
         )
-        pollingJob = scope.launch {
+        pollingJob = effectiveScope.launch {
             var failureAttempt = 0
             statusFlow.value = statusFlow.value.copy(isListening = true, lastPollError = null)
             botMotionStateFlow.value = TelegramBotMotionState.CONNECTING
