@@ -200,6 +200,24 @@ jobs:
           set -euo pipefail
           ./gradlew :app:verifyReleaseSigningConfig -PrequireSignedRelease=true :app:assembleRelease :app:bundleRelease --no-daemon --stacktrace -Dorg.gradle.java.home="$JAVA_HOME"
 
+      - name: Verify signed release APK signature & alignment
+        if: steps.mode.outputs.build_mode == 'signed_release'
+        run: |
+          set -euo pipefail
+          apk="app/build/outputs/apk/release/app-release.apk"
+          if [ ! -f "$apk" ]; then
+            echo "::error title=Missing signed APK::Expected ${apk} (unsigned APKs cannot be installed on Android)."
+            exit 1
+          fi
+          SDK_ROOT="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-}}"
+          BT="$(find "$SDK_ROOT/build-tools" -maxdepth 1 -mindepth 1 2>/dev/null | sort -V | tail -n 1)"
+          if [ -z "$BT" ] || [ ! -x "$BT/apksigner" ] || [ ! -x "$BT/zipalign" ]; then
+            echo "::error title=Android build-tools missing::Could not locate apksigner/zipalign under '$SDK_ROOT/build-tools'."
+            exit 1
+          fi
+          "$BT/zipalign" -c -P 16 4 "$apk"
+          "$BT/apksigner" verify --verbose --print-certs "$apk"
+
       - name: Build Installable Test APK (Debug-Signed)
         if: steps.mode.outputs.build_mode == 'test_apk'
         timeout-minutes: 20

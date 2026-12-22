@@ -133,11 +133,17 @@ jobs:
           {
             echo "### T.A.R.M.S. Build Artifacts"
             echo
-            echo "| Artifact | SHA-256 |"
-            echo "| --- | --- |"
+            echo "| Artifact | Status | SHA-256 |"
+            echo "| --- | --- | --- |"
             for f in app/build/outputs/apk/debug/*.apk app/build/outputs/apk/release/*.apk; do
               if [ -f "$f" ]; then
-                echo "| \`$(basename "$f")\` | \`$(sha256sum "$f" | awk '{print $1}')\` |"
+                name="$(basename "$f")"
+                if [[ "$name" == *unsigned* ]]; then
+                  status="NOT INSTALLABLE (unsigned R8 check only — use Android Release Build workflow for signed APK)"
+                else
+                  status="Installable (debug-signed)"
+                fi
+                echo "| \`${name}\` | ${status} | \`$(sha256sum "$f" | awk '{print $1}')\` |"
               fi
             done
           } >> "$GITHUB_STEP_SUMMARY"
