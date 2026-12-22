@@ -71,12 +71,11 @@ fi
 
 if command -v gradle >/dev/null 2>&1; then
   local_gradle_bin="$(gradle --version 2>/dev/null | awk '/^Gradle /{print $2; exit}' || true)"
-  echo "Container gradle CLI : ${local_gradle_bin:-UNKNOWN}"
+  echo "System gradle CLI    : ${local_gradle_bin:-UNKNOWN}"
   if [[ -n "$local_gradle_bin" && "$local_gradle_bin" != "$wrapper_gradle" ]]; then
-    echo "[MISMATCH] Container gradle CLI ($local_gradle_bin) != Wrapper ($wrapper_gradle)"
-    fail=1
+    echo "[INFO] System gradle CLI ($local_gradle_bin) != Wrapper ($wrapper_gradle); builds use ./gradlew ($wrapper_gradle)"
   else
-    echo "[OK] Container gradle CLI matches Wrapper ($wrapper_gradle)"
+    echo "[OK] System gradle CLI matches Wrapper ($wrapper_gradle)"
   fi
 fi
 
