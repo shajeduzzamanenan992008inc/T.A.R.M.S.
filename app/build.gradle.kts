@@ -63,12 +63,12 @@ android {
             if (hasReleaseSigning) {
                 signingConfig = signingConfigs.getByName("release")
             }
-            // Use the safe preset: R8 currently fails to parse Kotlin 2.4 metadata
-            // ("An error occurred when parsing kotlin metadata" x65 in the release build),
-            // and running the aggressive `-optimize` preset in that degraded state breaks
-            // runtime behavior (welcome experience + command execution) vs the unminified debug build.
+            // R8 cannot parse Kotlin 2.4 metadata (65x "kotlin metadata" warnings).
+            // With proguard-android-optimize.txt preset, degraded R8 mis-optimizes.
+            // Keep rules in proguard-rules.pro now protect: DefaultImpls, Hilt EntryPoints,
+            // WorkManager Workers, manifest components, and R.raw resources.
             proguardFiles(
-                getDefaultProguardFile("proguard-android.txt"),
+                getDefaultProguardFile("proguard-android-optimize.txt"),
                 "proguard-rules.pro"
             )
         }
