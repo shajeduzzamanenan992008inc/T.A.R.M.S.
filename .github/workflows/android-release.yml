@@ -183,6 +183,8 @@ jobs:
               echo "::warning title=Upload certificate expires soon::Expires on ${VALID_UNTIL} (${DAYS_LEFT} days left)."
             fi
           fi
+          # Persist keystore path for subsequent steps
+          echo "KS_FILE=$KS_FILE" >> "$GITHUB_ENV"
 
       - name: Run unit and Robolectric tests
         timeout-minutes: 20
@@ -192,7 +194,7 @@ jobs:
         if: steps.mode.outputs.build_mode == 'signed_release'
         timeout-minutes: 25
         env:
-          TARMS_RELEASE_STORE_FILE: $RUNNER_TEMP/tarms-upload-keystore.jks
+          TARMS_RELEASE_STORE_FILE: ${{ env.KS_FILE }}
           TARMS_RELEASE_STORE_PASSWORD: ${{ secrets.ANDROID_UPLOAD_STORE_PASSWORD }}
           TARMS_RELEASE_KEY_ALIAS: ${{ secrets.ANDROID_UPLOAD_KEY_ALIAS }}
           TARMS_RELEASE_KEY_PASSWORD: ${{ secrets.ANDROID_UPLOAD_KEY_PASSWORD }}
@@ -299,8 +301,8 @@ jobs:
       - name: Securely clean up temporary signing keystore
         if: always()
         run: |
-          if [ -f "$RUNNER_TEMP/tarms-upload-keystore.jks" ]; then
-            shred -u "$RUNNER_TEMP/tarms-upload-keystore.jks" 2>/dev/null || rm -f "$RUNNER_TEMP/tarms-upload-keystore.jks"
+          if [ -f "${{ env.KS_FILE }}" ]; then
+            shred -u "${{ env.KS_FILE }}" 2>/dev/null || rm -f "${{ env.KS_FILE }}"
           fi
 
   publish:
