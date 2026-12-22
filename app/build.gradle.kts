@@ -30,6 +30,7 @@ android {
         ?: System.getenv("TARMS_RELEASE_KEY_ALIAS").orEmpty()
     val releaseKeyPassword = (findProperty("TARMS_RELEASE_KEY_PASSWORD") as String?)
         ?: System.getenv("TARMS_RELEASE_KEY_PASSWORD").orEmpty()
+    val hasDebugKeystore = file("${rootDir}/debug.keystore").isFile
     val hasReleaseSigning = releaseStoreFilePath.isNotBlank() &&
         file(releaseStoreFilePath).isFile &&
         releaseStorePassword.isNotBlank() &&
@@ -37,11 +38,13 @@ android {
         releaseKeyPassword.isNotBlank()
 
     signingConfigs {
-        create("debugConfig") {
-            storeFile = file("${rootDir}/debug.keystore")
-            storePassword = "android"
-            keyAlias = "androiddebugkey"
-            keyPassword = "android"
+        if (hasDebugKeystore) {
+            create("debugConfig") {
+                storeFile = file("${rootDir}/debug.keystore")
+                storePassword = "android"
+                keyAlias = "androiddebugkey"
+                keyPassword = "android"
+            }
         }
         if (hasReleaseSigning) {
             create("release") {
@@ -67,7 +70,11 @@ android {
         }
         debug {
             isMinifyEnabled = false
-            signingConfig = signingConfigs.getByName("debugConfig")
+            // Without a project-local debug.keystore, fall back to AGP's default
+            // debug signing so CI can build without a committed keystore.
+            if (hasDebugKeystore) {
+                signingConfig = signingConfigs.getByName("debugConfig")
+            }
         }
     }
 
