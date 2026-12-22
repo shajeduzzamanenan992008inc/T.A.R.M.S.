@@ -164,7 +164,7 @@ jobs:
         run: |
           set -euo pipefail
           umask 077
-          KS_FILE="$RUNNER_TEMP/tarms-upload-keystore.jks"
+          KS_FILE="${RUNNER_TEMP}/tarms-upload-keystore.jks"
           printf '%s' "$KEYSTORE_B64" | tr -d '\r\n ' | base64 -d > "$KS_FILE"
           chmod 600 "$KS_FILE"
           if [ ! -s "$KS_FILE" ]; then
@@ -192,7 +192,7 @@ jobs:
         if: steps.mode.outputs.build_mode == 'signed_release'
         timeout-minutes: 25
         env:
-          TARMS_RELEASE_STORE_FILE: ${{ runner.temp }}/tarms-upload-keystore.jks
+          TARMS_RELEASE_STORE_FILE: $RUNNER_TEMP/tarms-upload-keystore.jks
           TARMS_RELEASE_STORE_PASSWORD: ${{ secrets.ANDROID_UPLOAD_STORE_PASSWORD }}
           TARMS_RELEASE_KEY_ALIAS: ${{ secrets.ANDROID_UPLOAD_KEY_ALIAS }}
           TARMS_RELEASE_KEY_PASSWORD: ${{ secrets.ANDROID_UPLOAD_KEY_PASSWORD }}
