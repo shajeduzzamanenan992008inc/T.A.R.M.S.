@@ -845,6 +845,12 @@ class LocalNaturalLanguageCommandTranslator @Inject constructor() : CommandTrans
         val queryLower = query.lowercase(Locale.ROOT)
         val targetsPersonalData = PERSONAL_DATA_SEARCH_REGEX.containsMatchIn(queryLower)
         if (targetsPersonalData) return null
+        // A filler-only search query (e.g. "koro", "app ta") carries no real search term; fall back
+        // to the legacy SearchApps / Ambiguous path instead of fabricating a query out of verbs.
+        val hasContentTerm = queryLower
+            .split(' ')
+            .any { it.isNotBlank() && it !in STOP_FILLER_WORDS }
+        if (!hasContentTerm) return null
         return TranslatedCommand(CommandAction.OpenAppAndSearch(app, query), confidence)
     }
 
