@@ -58,8 +58,11 @@ android {
 
     buildTypes {
         release {
-            isMinifyEnabled = true
-            isShrinkResources = true
+            // Optional A/B isolation toggle: -PTARMS_RELEASE_DISABLE_R8=true builds a signed
+            // release APK/AAB with R8 and resource shrinking disabled to isolate runtime issues.
+            val disableReleaseR8 = (findProperty("TARMS_RELEASE_DISABLE_R8") as String?)?.toBoolean() ?: false
+            isMinifyEnabled = !disableReleaseR8
+            isShrinkResources = !disableReleaseR8
             if (hasReleaseSigning) {
                 signingConfig = signingConfigs.getByName("release")
             }

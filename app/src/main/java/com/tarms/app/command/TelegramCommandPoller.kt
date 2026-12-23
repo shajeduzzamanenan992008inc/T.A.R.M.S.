@@ -1,6 +1,7 @@
 package com.tarms.app.command
 
 import android.content.Context
+import android.util.Log
 import com.tarms.app.core.common.TimeProvider
 import com.tarms.app.data.preferences.TarmsPreferencesDataSource
 import com.tarms.app.domain.model.TelegramLanguagePreference
@@ -624,6 +625,7 @@ class TelegramCommandPoller private constructor(
             val safeError = securityValidator.redactSecrets(
                 e.message ?: "Network interruption during Telegram polling.",
             )
+            logWarn("pollOnce failed: ${e::class.java.simpleName}: $safeError")
             val prev = healthSnapshotFlow.value
             statusFlow.value = statusFlow.value.copy(lastPollError = safeError)
             updateHealth(
@@ -1320,14 +1322,21 @@ class TelegramCommandPoller private constructor(
         rendered: TelegramRenderedMessage,
     ): Boolean {
         val loader = customWelcomePhotoLoaderForTest ?: welcomePhotoLoader
-        val bytes = loader() ?: return false
-        if (!TARMSBrandSystem.isWelcomePhotoSizeSafe(bytes.size.toLong())) return false
+        val bytes = loader()
+        if (bytes == null) {
+            logWarn("trySendWelcomePhoto: welcomePhotoLoader returned null")
+            return false
+        }
+        if (!TARMSBrandSystem.isWelcomePhotoSizeSafe(bytes.size.toLong())) {
+            logWarn("trySendWelcomePhoto: unsafe photo size=${bytes.size}")
+            return false
+        }
         val safeCaption = TelegramMessageTemplates.truncateHtmlSafely(
             securityValidator.redactSecrets(rendered.photoCaptionHtml ?: rendered.textHtml),
             TelegramMessageTemplates.TELEGRAM_CAPTION_MAX,
         )
-        val markupJson = rendered.replyMarkup?.let { json.encodeToString(InlineKeyboardMarkupDto.serializer(), it) }
         return try {
+            val markupJson = rendered.replyMarkup?.let { json.encodeToString(InlineKeyboardMarkupDto.serializer(), it) }
             val part = MultipartBody.Part.createFormData(
                 name = "photo",
                 filename = TARMSBrandSystem.WELCOME_PHOTO_FILENAME,
@@ -1341,10 +1350,19 @@ class TelegramCommandPoller private constructor(
                 parseMode = rendered.parseMode.toRequestBody("text/plain".toMediaType()),
                 replyMarkupJson = markupJson?.toRequestBody("text/plain".toMediaType()),
             )
-            response.isSuccessful && response.body()?.ok == true
+            val ok = response.isSuccessful && response.body()?.ok == true
+            if (!ok) {
+                val safeDesc = securityValidator.redactSecrets(
+                    response.body()?.description ?: "http=${response.code()} ok=${response.body()?.ok}",
+                ).take(200)
+                logWarn("trySendWelcomePhoto API rejected: code=${response.code()} detail=$safeDesc")
+            }
+            ok
         } catch (c: CancellationException) {
             throw c
-        } catch (_: Exception) {
+        } catch (e: Exception) {
+            val safeErr = securityValidator.redactSecrets(e.message ?: "unknown")
+            logError("trySendWelcomePhoto exception: ${e::class.java.simpleName}: $safeErr")
             false
         }
     }
@@ -1463,8 +1481,9 @@ class TelegramCommandPoller private constructor(
             )
         } catch (c: CancellationException) {
             throw c
-        } catch (_: Exception) {
-            // Best-effort toast acknowledgement.
+        } catch (e: Exception) {
+            val safeErr = securityValidator.redactSecrets(e.message ?: "unknown")
+            logWarn("answerCallback failed: ${e::class.java.simpleName}: $safeErr")
         }
     }
 
@@ -1608,6 +1627,7 @@ class TelegramCommandPoller private constructor(
             throw c
         } catch (e: Exception) {
             val safeErr = securityValidator.redactSecrets(e.message ?: "Network error during sendMessage")
+            logError("sendMessage failed (cmd=$commandId): ${e::class.java.simpleName}: $safeErr")
             TelegramDeliveryResult(delivered = false, error = safeErr)
         }
 
@@ -2009,6 +2029,7 @@ class TelegramCommandPoller private constructor(
                 detail = "Welcome Command Center sent via HTML fallback (photo unavailable).",
             )
         }
+        logError("sendWelcomeExperience failed: both sendPhoto and HTML fallback failed")
         return WelcomeDispatchResult(
             delivered = false,
             usedPhoto = false,
@@ -2028,6 +2049,23 @@ class TelegramCommandPoller private constructor(
     }
 
     private companion object {
+        const val TAG = "TarmsTelegram"
+
+        fun logWarn(message: String) {
+            try {
+                Log.w(TAG, message)
+            } catch (_: RuntimeException) {
+                // android.util.Log is stubbed in pure JVM unit tests.
+            }
+        }
+
+        fun logError(message: String) {
+            try {
+                Log.e(TAG, message)
+            } catch (_: RuntimeException) {
+                // android.util.Log is stubbed in pure JVM unit tests.
+            }
+        }
         const val DEFAULT_TELEGRAM_API_BASE_URL = "https://api.telegram.org"
         const val ALLOWED_UPDATES_JSON = "[\"message\",\"callback_query\"]"
         const val MAX_TELEGRAM_MESSAGE_LENGTH = 3900

@@ -10,6 +10,10 @@ on:
         options:
           - signed_release
           - test_apk
+      disable_r8:
+        description: "A/B isolation only: disable R8 minification & resource shrinking for signed_release"
+        type: boolean
+        default: false
   push:
     tags:
       - "v*"
@@ -38,6 +42,7 @@ jobs:
     timeout-minutes: 45
     outputs:
       build_mode: ${{ steps.mode.outputs.build_mode }}
+      disable_r8: ${{ steps.mode.outputs.disable_r8 }}
       apk_sha256: ${{ steps.digests.outputs.apk_sha256 }}
       aab_sha256: ${{ steps.digests.outputs.aab_sha256 }}
 
@@ -46,12 +51,15 @@ jobs:
         id: mode
         env:
           REQUESTED_MODE: ${{ inputs.build_mode }}
+          REQUESTED_DISABLE_R8: ${{ inputs.disable_r8 }}
         run: |
           set -euo pipefail
           if [ "$GITHUB_REF_TYPE" = "tag" ] || [ "$GITHUB_EVENT_NAME" != "workflow_dispatch" ]; then
             EFFECTIVE_MODE="signed_release"
+            EFFECTIVE_DISABLE_R8="false"
           else
             EFFECTIVE_MODE="${REQUESTED_MODE:-signed_release}"
+            EFFECTIVE_DISABLE_R8="${REQUESTED_DISABLE_R8:-false}"
           fi
           case "$EFFECTIVE_MODE" in
             signed_release|test_apk) ;;
@@ -61,7 +69,8 @@ jobs:
               ;;
           esac
           echo "build_mode=${EFFECTIVE_MODE}" >> "$GITHUB_OUTPUT"
-          echo "**Build mode:** \`${EFFECTIVE_MODE}\`" >> "$GITHUB_STEP_SUMMARY"
+          echo "disable_r8=${EFFECTIVE_DISABLE_R8}" >> "$GITHUB_OUTPUT"
+          echo "**Build mode:** \`${EFFECTIVE_MODE}\` (disable_r8=\`${EFFECTIVE_DISABLE_R8}\`)" >> "$GITHUB_STEP_SUMMARY"
 
       - name: Validate release signing secrets exist
         if: steps.mode.outputs.build_mode == 'signed_release'
@@ -198,17 +207,28 @@ jobs:
           TARMS_RELEASE_STORE_PASSWORD: ${{ secrets.ANDROID_UPLOAD_STORE_PASSWORD }}
           TARMS_RELEASE_KEY_ALIAS: ${{ secrets.ANDROID_UPLOAD_KEY_ALIAS }}
           TARMS_RELEASE_KEY_PASSWORD: ${{ secrets.ANDROID_UPLOAD_KEY_PASSWORD }}
+          DISABLE_R8: ${{ steps.mode.outputs.disable_r8 }}
         run: |
           set -euo pipefail
-          ./gradlew :app:verifyReleaseSigningConfig -PrequireSignedRelease=true :app:assembleRelease :app:bundleRelease --no-daemon --stacktrace -Dorg.gradle.java.home="$JAVA_HOME"
+          rm -rf app/build/outputs/apk/release app/build/outputs/bundle/release app/build/outputs/mapping/release
+          GRADLE_R8_FLAG=()
+          if [ "$DISABLE_R8" = "true" ]; then
+            GRADLE_R8_FLAG+=("-PTARMS_RELEASE_DISABLE_R8=true")
+          fi
+          ./gradlew :app:verifyReleaseSigningConfig -PrequireSignedRelease=true "${GRADLE_R8_FLAG[@]}" :app:assembleRelease :app:bundleRelease --no-daemon --stacktrace -Dorg.gradle.java.home="$JAVA_HOME"
 
-      - name: Verify signed release APK signature & alignment
+      - name: Verify signed release APK & AAB signatures, alignment & assets
         if: steps.mode.outputs.build_mode == 'signed_release'
         run: |
           set -euo pipefail
           apk="app/build/outputs/apk/release/app-release.apk"
+          aab="app/build/outputs/bundle/release/app-release.aab"
           if [ ! -f "$apk" ]; then
             echo "::error title=Missing signed APK::Expected ${apk} (unsigned APKs cannot be installed on Android)."
+            exit 1
+          fi
+          if [ ! -f "$aab" ]; then
+            echo "::error title=Missing signed AAB::Expected ${aab}."
             exit 1
           fi
           SDK_ROOT="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-}}"
@@ -219,26 +239,27 @@ jobs:
           fi
           "$BT/zipalign" -c -P 16 4 "$apk"
           "$BT/apksigner" verify --verbose --print-certs "$apk"
-          python3 - "$apk" <<'PY'
+          jarsigner -verify "$aab"
+          python3 - "$apk" "$aab" <<'PY'
           import hashlib, sys, zipfile
-          apk = sys.argv[1]
           expected = {
               "tarms_telegram_welcome_original.png": "7be911fa84ae393446b48ad8f6a308452946c560e4c2d7560f2ad6a1bba006a3",
               "tarms_bot_avatar.jpg": "fe73c5946b3e4ccda55ab293cd112a600761fbc78731f83a93120c4b5087df33",
           }
-          with zipfile.ZipFile(apk) as z:
-              res_hashes = {
-                  hashlib.sha256(z.read(name)).hexdigest(): name
-                  for name in z.namelist()
-                  if name.startswith("res/")
-              }
-              dex_files = [n for n in z.namelist() if n.endswith(".dex")]
-              if not dex_files:
-                  raise SystemExit("ERROR: Release APK contains no DEX files.")
-          missing = [label for label, digest in expected.items() if digest not in res_hashes]
-          if missing:
-              raise SystemExit(f"ERROR: Release APK missing required Telegram media assets: {missing}")
-          print(f"OK: Verified {len(dex_files)} DEX file(s) and required Telegram media assets in {apk}")
+          for label, path, res_prefix in [("APK", sys.argv[1], "res/"), ("AAB", sys.argv[2], "base/res/")]:
+              with zipfile.ZipFile(path) as z:
+                  res_hashes = {
+                      hashlib.sha256(z.read(name)).hexdigest(): name
+                      for name in z.namelist()
+                      if name.startswith(res_prefix)
+                  }
+                  dex_files = [n for n in z.namelist() if n.endswith(".dex")]
+                  if not dex_files:
+                      raise SystemExit(f"ERROR: Release {label} contains no DEX files.")
+              missing = [asset for asset, digest in expected.items() if digest not in res_hashes]
+              if missing:
+                  raise SystemExit(f"ERROR: Release {label} missing required Telegram media assets: {missing}")
+              print(f"OK: Verified {label} ({len(dex_files)} DEX file(s) and required Telegram media assets) in {path}")
           PY
 
       - name: Build Installable Test APK (Debug-Signed)
@@ -284,16 +305,24 @@ jobs:
             echo "| \`app-debug.apk\` | $(du -h "$apk" | cut -f1) | \`${apk_sha}\` |"
           } >> "$GITHUB_STEP_SUMMARY"
 
-      - name: Upload Release Candidate Artifacts, Mapping & Checksums
+      - name: Upload Release Candidate Artifacts & Checksums
         if: success() && steps.mode.outputs.build_mode == 'signed_release'
         uses: actions/upload-artifact@v4
         with:
           name: tarms-release-candidate
           path: |
-            app/build/outputs/apk/release/*.apk
-            app/build/outputs/bundle/release/*.aab
-            app/build/outputs/mapping/release/mapping.txt
+            app/build/outputs/apk/release/app-release.apk
+            app/build/outputs/bundle/release/app-release.aab
             release-checksums.sha256
+          retention-days: 14
+          if-no-files-found: error
+
+      - name: Upload R8 Mapping File
+        if: success() && steps.mode.outputs.build_mode == 'signed_release' && steps.mode.outputs.disable_r8 != 'true'
+        uses: actions/upload-artifact@v4
+        with:
+          name: tarms-release-mapping
+          path: app/build/outputs/mapping/release/mapping.txt
           retention-days: 14
           if-no-files-found: error
 

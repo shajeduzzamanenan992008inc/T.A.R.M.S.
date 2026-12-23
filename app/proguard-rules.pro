@@ -11,52 +11,60 @@
 -keepattributes *Annotation*, Signature, InnerClasses, EnclosingMethod, Exceptions, RuntimeVisibleAnnotations, RuntimeVisibleParameterAnnotations, RuntimeInvisibleAnnotations, RuntimeInvisibleParameterAnnotations, AnnotationDefault, SourceFile, LineNumberTable
 -keep class kotlin.Metadata { *; }
 
-# Keep kotlinx.serialization core, runtime JSON, and generated serializers
+# Keep kotlinx.serialization core, runtime JSON, and generated serializers intact (no obfuscation
+# because AGP 9.0.1 R8 cannot parse Kotlin 2.4.21 @Metadata for Companion/enum/sealed lookups).
 -dontnote kotlinx.serialization.**
 -dontwarn kotlinx.serialization.internal.ClassValueReferences
--keepclassmembers class kotlinx.serialization.json.** {
-    *** Companion;
-}
--keepclasseswithmembers class kotlinx.serialization.json.** {
-    kotlinx.serialization.KSerializer serializer(...);
-}
+-keep class kotlinx.serialization.Serializable { *; }
+-keep class kotlinx.serialization.KSerializer { *; }
+-keep class kotlinx.serialization.json.** { *; }
+-keep,includedescriptorclasses class kotlinx.serialization.internal.SerializationConstructorMarker { *; }
 -keep,includedescriptorclasses class com.tarms.app.**$$serializer { *; }
--keepclassmembers class com.tarms.app.** {
-    *** Companion;
-}
+-keep @kotlinx.serialization.Serializable class com.tarms.app.** { *; }
+-keepclassmembers @kotlinx.serialization.Serializable class com.tarms.app.** { *; }
+-keep class com.tarms.app.**$Companion { *; }
+-keepclassmembers class com.tarms.app.**$Companion { *; }
 -keepclassmembers @kotlinx.serialization.Serializable class ** {
     static ** INSTANCE;
     *** Companion;
     kotlinx.serialization.KSerializer serializer(...);
     private ** descriptor;
 }
--keep,includedescriptorclasses class kotlinx.serialization.internal.SerializationConstructorMarker { *; }
--keep class kotlinx.serialization.KSerializer { *; }
 
 # Keep all app DTOs and API interfaces intact for Retrofit + kotlinx.serialization
 -keep class com.tarms.app.networking.dto.** { *; }
 -keep interface com.tarms.app.networking.api.** { *; }
 
-# Keep Retrofit 2 service methods, suspend Continuation signatures, and Response generics
+# Keep Retrofit 2 service methods, Continuation, Response, and kotlinx.serialization converter un-obfuscated
 -dontwarn retrofit2.KotlinExtensions
 -dontwarn retrofit2.KotlinExtensions$*
 -keep interface retrofit2.** { *; }
--keep,allowobfuscation,allowshrinking class kotlin.coroutines.Continuation
--keep,allowobfuscation,allowshrinking class retrofit2.Response
--keepclassmembers,allowshrinking,allowobfuscation interface * {
+-keep class retrofit2.Response { *; }
+-keep class retrofit2.converter.kotlinx.serialization.** { *; }
+-keep class kotlin.coroutines.Continuation { *; }
+-keepclassmembers interface * {
     @retrofit2.http.* <methods>;
 }
 -if interface * { @retrofit2.http.* <methods>; }
--keep,allowobfuscation interface <1>
+-keep interface <1>
 -if interface * { @retrofit2.http.* <methods>; }
--keep,allowobfuscation interface * extends <1>
+-keep interface * extends <1>
 
-# Keep OkHttp / Okio platform rules
+# Keep OkHttp multipart/request body classes used by @Multipart sendPhoto & setMyProfilePhoto
+-keep class okhttp3.MultipartBody { *; }
+-keep class okhttp3.MultipartBody$* { *; }
+-keep class okhttp3.RequestBody { *; }
 -keepnames class okhttp3.internal.publicsuffix.PublicSuffixDatabase
 -dontwarn okhttp3.internal.platform.**
 -dontwarn org.conscrypt.**
 -dontwarn org.bouncycastle.**
 -dontwarn org.openjsse.**
+
+# Keep Kotlin coroutines ServiceLoader providers intact in META-INF/services
+-keep class kotlinx.coroutines.CoroutineExceptionHandler { *; }
+-keep class kotlinx.coroutines.internal.MainDispatcherFactory { *; }
+-keep class kotlinx.coroutines.android.AndroidExceptionPreHandler { *; }
+-keep class kotlinx.coroutines.android.AndroidDispatcherFactory { *; }
 
 # Keep all app enums (used reflectively by Enum.valueOf and kotlinx.serialization)
 -keepclassmembers enum com.tarms.app.** {
