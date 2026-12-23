@@ -25,7 +25,7 @@ T.A.R.M.S. is strictly a **consent-first, transparent remote support and diagnos
    - The Node.js 22+ + SQLite WAL backend service (`backend/`) is fully implemented and locally tested, **but is not automatically deployed to a public HTTPS cloud domain**.
    - Until deployed behind TLS (`https://`) with valid `TARMS_TOKEN_SECRET`, `TELEGRAM_BOT_TOKEN`, `TELEGRAM_WEBHOOK_SECRET`, and `TELEGRAM_ALLOWED_CHAT_IDS`, remote backend pairing and proxy mode remain offline on external devices.
 3. **Production Release Signing Keystore:**
-   - `app/build.gradle.kts` builds a functional R8-minified release APK (`assembleRelease`), but distribution signing uses repository-safe external injection properties (`-Pandroid.injected.signing.*`) rather than committing a private release keystore.
+   - `app/build.gradle.kts` builds a functional R8-minified release APK (`assembleRelease`), but distribution signing uses repository-safe external injection properties (`-PTARMS_RELEASE_*` or matching environment variables) rather than committing a private release keystore.
 4. **Domain-Specific TLS Certificate Pinning:**
    - `OkHttp` enforces strict HTTPS (`HttpsEnforcementInterceptor` and `network_security_config.xml`), while `CertificatePinner` host leaf/CA pins are intentionally left unpinned until the owner provisions a permanent production API domain.
 5. **Guided Screen Share Metadata Sync vs. Video Relay:**

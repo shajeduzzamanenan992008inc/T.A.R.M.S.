@@ -1,23 +1,48 @@
 {
   "schemaVersion": 1,
   "project": {
-    "name": "CHANGE-ME",
-    "description": "Describe the software product or repository.",
-    "type": "auto",
-    "criticality": "normal",
-    "languages": ["auto"],
-    "platforms": ["auto"],
-    "deploymentTargets": []
+    "name": "T.A.R.M.S.",
+    "description": "Telegram-based Android Remote Management System — consent-first, Keystore-backed Android device management with optional HTTPS backend and Telegram Mini App.",
+    "type": "android-monorepo",
+    "criticality": "high",
+    "languages": ["kotlin", "java", "javascript", "python", "sql"],
+    "platforms": ["android", "node", "web"],
+    "deploymentTargets": ["google-play", "github-releases", "self-hosted-docker"]
   },
   "governance": {
-    "dataClassification": ["unclassified"],
+    "dataClassification": ["user-credentials-local-only", "device-diagnostics-on-request"],
     "securityBaseline": "strict",
     "accessibilityRequired": true,
     "changeApprovalRequiredForProduction": true
   },
   "ci": {
     "enabled": true,
-    "noChecksPolicy": "warn",
-    "checks": []
+    "noChecksPolicy": "fail",
+    "checks": [
+      {
+        "name": "Toolchain & CI version alignment",
+        "command": ["bash", "scripts/check-build-versions.sh"],
+        "workingDirectory": ".",
+        "timeoutSeconds": 60
+      },
+      {
+        "name": "Mini-App verification & asset integrity",
+        "command": ["node", "mini-app/verify.mjs"],
+        "workingDirectory": ".",
+        "timeoutSeconds": 60
+      },
+      {
+        "name": "Backend syntax check",
+        "command": ["npm", "run", "check"],
+        "workingDirectory": "backend",
+        "timeoutSeconds": 120
+      },
+      {
+        "name": "Backend test suite",
+        "command": ["npm", "test"],
+        "workingDirectory": "backend",
+        "timeoutSeconds": 180
+      }
+    ]
   }
 }

@@ -37,12 +37,12 @@ The codebase, SQLite backend service, Telegram gateway, unit/UI test suites, R8 
 2. Build and sign your release bundle/APK:
    ```bash
    ./gradlew :app:bundleRelease \
-     -Pandroid.injected.signing.store.file=/secure/path/tarms-upload.jks \
-     -Pandroid.injected.signing.store.password="..." \
-     -Pandroid.injected.signing.key.alias="..." \
-     -Pandroid.injected.signing.key.password="..."
+     -PTARMS_RELEASE_STORE_FILE=/secure/path/tarms-upload.jks \
+     -PTARMS_RELEASE_STORE_PASSWORD="..." \
+     -PTARMS_RELEASE_KEY_ALIAS="..." \
+     -PTARMS_RELEASE_KEY_PASSWORD="..."
    ```
-3. Store GitHub Actions secrets (`ANDROID_KEYSTORE_BASE64`, etc.) if extending `.github/workflows/android-ci.yml` for automated release artifact publishing.
+3. Store GitHub Actions secrets (`ANDROID_UPLOAD_KEYSTORE_BASE64`, `ANDROID_UPLOAD_STORE_PASSWORD`, `ANDROID_UPLOAD_KEY_ALIAS`, `ANDROID_UPLOAD_KEY_PASSWORD`) for `.github/workflows/android-release.yml` automated release artifact publishing.
 
 ---
 

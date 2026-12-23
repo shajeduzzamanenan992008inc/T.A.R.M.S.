@@ -61,8 +61,11 @@ fi
 
 if [[ -n "$agp_version" ]]; then
   agp_major="${agp_version%%.*}"
-  if (( agp_major >= 9 )) && [[ -n "$ci_java_version" ]] && (( ci_java_version < 17 )); then
+  if [[ "$agp_major" =~ ^[0-9]+$ && "$ci_java_version" =~ ^[0-9]+$ ]] && (( agp_major >= 9 )) && (( ci_java_version < 17 )); then
     echo "[MISMATCH] AGP $agp_version requires JDK 17+, CI uses JDK $ci_java_version"
+    fail=1
+  elif [[ ! "$ci_java_version" =~ ^[0-9]+$ ]]; then
+    echo "[WARN] CI JDK version '$ci_java_version' is not a numeric major version"
     fail=1
   else
     echo "[OK] AGP $agp_version compatible with CI JDK $ci_java_version and Gradle $wrapper_gradle"
