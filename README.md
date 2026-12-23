@@ -27,8 +27,8 @@
 </p>
 <p>
   <img src="https://img.shields.io/badge/SECURITY-Android%20Keystore%20%7C%20AES--256--GCM%20%7C%20ECDSA-8A7CFF?style=for-the-badge&labelColor=0B1630" alt="Security: Android Keystore, AES-256-GCM and ECDSA" />
-  <img src="https://img.shields.io/badge/ANDROID%20TESTS-340%20passing-3DDC84?style=for-the-badge&labelColor=0B1630" alt="340 Android tests passing across 62 suites" />
-  <img src="https://img.shields.io/badge/BACKEND%20TESTS-20%20passing-3DDC84?style=for-the-badge&labelColor=0B1630" alt="20 backend integration tests passing" />
+  <img src="https://img.shields.io/badge/ANDROID%20TESTS-414%20passing-3DDC84?style=for-the-badge&labelColor=0B1630" alt="414 Android tests passing across 68 suites" />
+  <img src="https://img.shields.io/badge/BACKEND%20TESTS-25%20passing-3DDC84?style=for-the-badge&labelColor=0B1630" alt="25 backend integration tests passing" />
   <img src="https://img.shields.io/badge/RELEASE-1.0.0-5CF2FF?style=for-the-badge&labelColor=0B1630" alt="Release 1.0.0" />
 </p>
 
@@ -67,8 +67,8 @@
     <td align="center"><h3>17</h3><sub>documented Android<br />application screens</sub></td>
     <td align="center"><h3>15</h3><sub>documented Telegram<br />bot commands</sub></td>
     <td align="center"><h3>3</h3><sub>numbered animated<br />architecture / lifecycle flows</sub></td>
-    <td align="center"><h3>340</h3><sub>Android tests<br />(62 suites verified)</sub></td>
-    <td align="center"><h3>20</h3><sub>backend integration<br />tests verified</sub></td>
+    <td align="center"><h3>414</h3><sub>Android tests<br />(68 suites verified)</sub></td>
+    <td align="center"><h3>25</h3><sub>backend integration<br />tests verified</sub></td>
   </tr>
 </table>
 
@@ -1048,8 +1048,14 @@ The documentation also does not specify a production hosting provider, backup re
 
 <p align="center"><sub>Built around device-owner consent, scoped authorization, transparent support, and revocable access.</sub></p>
 
-### License
+### License & Release Documents
 
-The supplied project README does not state license terms. Check the repository's actual `LICENSE` file and third-party notices before copying, modifying, or redistributing the project or its assets.
+- **License:** [`LICENSE`](./LICENSE) — **T.A.R.M.S. Public Attribution Non-Commercial License Version 1.1 (`TARMS-PANC-1.1`)** (note Section 2.2 excludes legacy read-only APK reference directories `jadx-report.json`, `resources/`, `sources/`, and `smali/`).
+- **Privacy Policy:** [`PRIVACY_POLICY.md`](./PRIVACY_POLICY.md)
+- **Security Policy:** [`SECURITY.md`](./SECURITY.md)
+- **Changelog:** [`CHANGELOG.md`](./CHANGELOG.md)
+- **Release & Distribution Guide:** [`docs/release/RELEASE-GUIDE.md`](./docs/release/RELEASE-GUIDE.md)
+- **Google Play Store Listing Package:** [`docs/release/PLAY-STORE-LISTING.md`](./docs/release/PLAY-STORE-LISTING.md)
+- **GitHub Public Release v1.0.0 Checklist:** [`docs/release/GITHUB-PUBLIC-RELEASE-FINAL.md`](./docs/release/GITHUB-PUBLIC-RELEASE-FINAL.md)
 
 <p align="center"><a href="#readme-top">↑ Back to top</a></p>

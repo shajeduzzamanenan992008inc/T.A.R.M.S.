@@ -219,6 +219,27 @@ jobs:
           fi
           "$BT/zipalign" -c -P 16 4 "$apk"
           "$BT/apksigner" verify --verbose --print-certs "$apk"
+          python3 - "$apk" <<'PY'
+          import hashlib, sys, zipfile
+          apk = sys.argv[1]
+          expected = {
+              "tarms_telegram_welcome_original.png": "7be911fa84ae393446b48ad8f6a308452946c560e4c2d7560f2ad6a1bba006a3",
+              "tarms_bot_avatar.jpg": "fe73c5946b3e4ccda55ab293cd112a600761fbc78731f83a93120c4b5087df33",
+          }
+          with zipfile.ZipFile(apk) as z:
+              res_hashes = {
+                  hashlib.sha256(z.read(name)).hexdigest(): name
+                  for name in z.namelist()
+                  if name.startswith("res/")
+              }
+              dex_files = [n for n in z.namelist() if n.endswith(".dex")]
+              if not dex_files:
+                  raise SystemExit("ERROR: Release APK contains no DEX files.")
+          missing = [label for label, digest in expected.items() if digest not in res_hashes]
+          if missing:
+              raise SystemExit(f"ERROR: Release APK missing required Telegram media assets: {missing}")
+          print(f"OK: Verified {len(dex_files)} DEX file(s) and required Telegram media assets in {apk}")
+          PY
 
       - name: Build Installable Test APK (Debug-Signed)
         if: steps.mode.outputs.build_mode == 'test_apk'

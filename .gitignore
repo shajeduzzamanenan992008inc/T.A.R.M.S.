@@ -30,6 +30,22 @@ render.experimental.xml
 # Keystore files
 *.jks
 *.keystore
+*.pem
+*.p12
+*.key
+
+# Backend SQLite runtime databases
+backend/*.db
+backend/*.db-wal
+backend/*.db-shm
+*.sqlite
+*.sqlite3
+*.sqlite-wal
+*.sqlite-shm
+
+# Local release outputs & checksums
+.build-outputs/
+release-checksums.sha256
 
 # Google Services (e.g. APIs or Firebase)
 google-services.json

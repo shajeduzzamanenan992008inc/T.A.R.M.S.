@@ -1,0 +1,3 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources xmlns:tools="http://schemas.android.com/tools"
+    tools:keep="@raw/tarms_telegram_welcome_original,@raw/tarms_bot_avatar,@drawable/tarms_original_logo,@drawable/tarms_original_welcome,@drawable/tarms_logo_emblem,@drawable/tarms_logo_wordmark,@drawable/tarms_hero_banner" />

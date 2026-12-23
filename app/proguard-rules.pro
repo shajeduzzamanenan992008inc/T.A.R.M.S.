@@ -1,64 +1,98 @@
-# Keep serialization metadata for kotlinx.serialization DTOs and routes
--keepattributes *Annotation*, InnerClasses
--dontnote kotlinx.serialization.AnnotationsKt
+# T.A.R.M.S. Release ProGuard / R8 Rules
+# Note: AGP 9.0.1's bundled R8 emits Kotlin 2.4 metadata parse warnings, so we explicitly
+# preserve attributes, Retrofit service contracts, kotlinx.serialization DTOs/serializers,
+# enums, Coroutine/ListenableWorkers, Hilt entry points, and manifest components.
+
+# Disable R8 bytecode optimization passes while AGP 9.0.1's bundled R8 cannot parse
+# Kotlin 2.4.21 metadata; shrinking and resource shrinking remain active.
+-dontoptimize
+
+# Preserve reflection, generic signature, annotation, and line-number attributes
+-keepattributes *Annotation*, Signature, InnerClasses, EnclosingMethod, Exceptions, RuntimeVisibleAnnotations, RuntimeVisibleParameterAnnotations, RuntimeInvisibleAnnotations, RuntimeInvisibleParameterAnnotations, AnnotationDefault, SourceFile, LineNumberTable
+-keep class kotlin.Metadata { *; }
+
+# Keep kotlinx.serialization core, runtime JSON, and generated serializers
+-dontnote kotlinx.serialization.**
+-dontwarn kotlinx.serialization.internal.ClassValueReferences
 -keepclassmembers class kotlinx.serialization.json.** {
     *** Companion;
 }
 -keepclasseswithmembers class kotlinx.serialization.json.** {
     kotlinx.serialization.KSerializer serializer(...);
 }
--keep,includedescriptorclasses class com.tarms.app.networking.dto.**$$serializer { *; }
--keepclassmembers class com.tarms.app.networking.dto.** {
+-keep,includedescriptorclasses class com.tarms.app.**$$serializer { *; }
+-keepclassmembers class com.tarms.app.** {
     *** Companion;
 }
--keep,includedescriptorclasses class com.tarms.app.presentation.navigation.**$$serializer { *; }
--keepclassmembers class com.tarms.app.presentation.navigation.** {
+-keepclassmembers @kotlinx.serialization.Serializable class ** {
+    static ** INSTANCE;
     *** Companion;
+    kotlinx.serialization.KSerializer serializer(...);
+    private ** descriptor;
 }
--keep,includedescriptorclasses class com.tarms.app.intelligence.**$$serializer { *; }
--keepclassmembers class com.tarms.app.intelligence.** {
-    *** Companion;
+-keep,includedescriptorclasses class kotlinx.serialization.internal.SerializationConstructorMarker { *; }
+-keep class kotlinx.serialization.KSerializer { *; }
+
+# Keep all app DTOs and API interfaces intact for Retrofit + kotlinx.serialization
+-keep class com.tarms.app.networking.dto.** { *; }
+-keep interface com.tarms.app.networking.api.** { *; }
+
+# Keep Retrofit 2 service methods, suspend Continuation signatures, and Response generics
+-dontwarn retrofit2.KotlinExtensions
+-dontwarn retrofit2.KotlinExtensions$*
+-keep interface retrofit2.** { *; }
+-keep,allowobfuscation,allowshrinking class kotlin.coroutines.Continuation
+-keep,allowobfuscation,allowshrinking class retrofit2.Response
+-keepclassmembers,allowshrinking,allowobfuscation interface * {
+    @retrofit2.http.* <methods>;
 }
--keep,includedescriptorclasses class com.tarms.app.control.**$$serializer { *; }
--keepclassmembers class com.tarms.app.control.** {
-    *** Companion;
-}
--keep,includedescriptorclasses class com.tarms.app.domain.model.**$$serializer { *; }
--keepclassmembers class com.tarms.app.domain.model.** {
-    *** Companion;
-}
--keep,includedescriptorclasses class com.tarms.app.command.**$$serializer { *; }
--keepclassmembers class com.tarms.app.command.** {
-    *** Companion;
-}
--keep,includedescriptorclasses class com.tarms.app.security.**$$serializer { *; }
--keepclassmembers class com.tarms.app.security.** {
-    *** Companion;
-}
--keep,includedescriptorclasses class com.tarms.app.temporal.**$$serializer { *; }
--keepclassmembers class com.tarms.app.temporal.** {
-    *** Companion;
+-if interface * { @retrofit2.http.* <methods>; }
+-keep,allowobfuscation interface <1>
+-if interface * { @retrofit2.http.* <methods>; }
+-keep,allowobfuscation interface * extends <1>
+
+# Keep OkHttp / Okio platform rules
+-keepnames class okhttp3.internal.publicsuffix.PublicSuffixDatabase
+-dontwarn okhttp3.internal.platform.**
+-dontwarn org.conscrypt.**
+-dontwarn org.bouncycastle.**
+-dontwarn org.openjsse.**
+
+# Keep all app enums (used reflectively by Enum.valueOf and kotlinx.serialization)
+-keepclassmembers enum com.tarms.app.** {
+    public static **[] values();
+    public static ** valueOf(java.lang.String);
 }
 
-# Keep interface default-method dispatch classes (stripped by R8 when kotlin metadata parse fails)
+# Keep interface default-method dispatch classes (protects suspend/default args when Kotlin metadata parse fails)
 -keep class *$DefaultImpls { *; }
 
-# Keep Hilt EntryPoints (instantiated via reflection: EntryPointAccessors.fromApplication)
+# Keep Hilt EntryPoints and generated components
 -keep @dagger.hilt.EntryPoint interface * { *; }
 -keepclassmembers @dagger.hilt.EntryPoint interface * { *; }
-
-# Keep WorkManager Workers (string-reflection instantiated by WorkManager runtime)
--keep class * extends androidx.work.Worker { *; }
--keepclassmembers class * extends androidx.work.Worker { *; }
-
-# Keep framework-instantiated components (manifest-declared, reflection by OS)
--keep class com.tarms.app.control.TarmsAccessibilityService { *; }
--keep class com.tarms.app.control.TarmsDeviceAdminReceiver { *; }
--keep class com.tarms.app.service.TarmsAccessibilityService { *; }
-
-# Keep Hilt-generated component classes (injection entry points)
 -keep class * implements dagger.hilt.internal.GeneratedComponent { *; }
 -keep class * extends dagger.hilt.Hilt_*Application { *; }
 
-# Keep R.raw resources referenced by code (R8 may strip unused raw resources)
+# Keep WorkManager Workers and CoroutineWorkers (string-reflection instantiated by WorkManager)
+-keep class * extends androidx.work.ListenableWorker { *; }
+-keepclassmembers class * extends androidx.work.ListenableWorker { *; }
+-keep class * extends androidx.work.Worker { *; }
+-keepclassmembers class * extends androidx.work.Worker { *; }
+
+# Keep framework-instantiated components declared in AndroidManifest.xml
+-keep class com.tarms.app.TarmsApplication { *; }
+-keep class com.tarms.app.presentation.MainActivity { *; }
+-keep class com.tarms.app.control.TarmsAccessibilityService { *; }
+-keep class com.tarms.app.control.TarmsDeviceAdminReceiver { *; }
+-keep class com.tarms.app.service.TarmsAccessibilityService { *; }
+-keep class com.tarms.app.service.ScreenShareForegroundService { *; }
+-keep class com.tarms.app.temporal.TemporalSystemEventReceiver { *; }
+
+# Keep R.raw and R.drawable resource IDs referenced by code
+-keepclassmembers class com.tarms.app.R$raw { public static final int *; }
+-keepclassmembers class com.tarms.app.R$drawable { public static final int *; }
 -keepclassmembers class **R$raw { public static final int *; }
+
+# Keep command / branding entry contracts intact across R8 passes
+-keep class com.tarms.app.presentation.brand.TARMSBrandSystem { *; }
+-keep class com.tarms.app.command.CommandAction** { *; }

@@ -63,10 +63,10 @@ android {
             if (hasReleaseSigning) {
                 signingConfig = signingConfigs.getByName("release")
             }
-            // R8 cannot parse Kotlin 2.4 metadata (65x "kotlin metadata" warnings).
-            // With proguard-android-optimize.txt preset, degraded R8 mis-optimizes.
-            // Keep rules in proguard-rules.pro now protect: DefaultImpls, Hilt EntryPoints,
-            // WorkManager Workers, manifest components, and R.raw resources.
+            // AGP 9.0.1 requires proguard-android-optimize.txt (proguard-android.txt is removed).
+            // Because AGP 9.0.1's bundled R8 cannot parse Kotlin 2.4.21 metadata yet,
+            // proguard-rules.pro sets -dontoptimize alongside full keep rules (and res/raw/keep.xml)
+            // so release APK/AAB runtime behavior matches debug while staying minified/shrunk.
             proguardFiles(
                 getDefaultProguardFile("proguard-android-optimize.txt"),
                 "proguard-rules.pro"
