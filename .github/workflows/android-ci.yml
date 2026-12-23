@@ -31,23 +31,20 @@ jobs:
     timeout-minutes: 15
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
 
       - name: Set up Node.js 22
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: '22'
-
-      - name: Set up Python 3.11
-        uses: actions/setup-python@v5
-        with:
-          python-version: '3.11'
+          package-manager-cache: false
 
       - name: Verify toolchain alignment & secret hygiene
         run: |
           set -euo pipefail
+          python3 --version
           bash scripts/check-build-versions.sh
           if grep -rnE '[0-9]{6,15}:[A-Za-z0-9_-]{25,}' app/src/main backend/src mini-app .github README.md docs scripts; then
             echo "::error title=Potential secret detected::Found token-like pattern in repository."
@@ -66,20 +63,20 @@ jobs:
           fi
           python3 -c 'import json; d=json.load(open(".github/project-profile.json", encoding="utf-8")); assert d["project"]["name"] == "T.A.R.M.S." and d["ci"]["checks"], "project-profile.json incomplete"'
 
-  # ── 2. Android unit tests, lint, debug APK & unsigned release R8 check ─────────────────────
+  # ── 2. Android unit tests, lint & compile verification (no APK/AAB built) ──────────────────
   android:
-    name: Android Unit Tests, Lint, Debug APK & R8 Verification
+    name: Android Unit Tests, Lint & Compile Verification
     runs-on: ubuntu-latest
     timeout-minutes: 40
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
 
       - name: Set up JDK 21
         id: setup-jdk
-        uses: actions/setup-java@v4
+        uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
         with:
           distribution: temurin
           java-version: '21'
@@ -95,37 +92,17 @@ jobs:
           echo "$JDK_PATH/bin" >> "$GITHUB_PATH"
 
       - name: Validate Gradle Wrapper JAR
-        uses: gradle/actions/wrapper-validation@v4
+        uses: gradle/actions/wrapper-validation@e8fca55a592a1b6a1217db26eec54c8faaf5aceb # v6.5.0
 
       - name: Make Gradle Wrapper executable
         run: chmod +x ./gradlew
 
       - name: Set up Gradle (Wrapper)
-        uses: gradle/actions/setup-gradle@v4
+        uses: gradle/actions/setup-gradle@e8fca55a592a1b6a1217db26eec54c8faaf5aceb # v6.5.0
         with:
+          cache-provider: basic
           gradle-version: wrapper
           validate-wrappers: false
-
-      - name: Materialize debug keystore for CI signing
-        run: |
-          set -euo pipefail
-          mkdir -p "$HOME/.android"
-          if [ ! -f debug.keystore ]; then
-            if [ -f debug.keystore.base64 ] && [ -s debug.keystore.base64 ]; then
-              tr -d '\r\n ' < debug.keystore.base64 | base64 -d > debug.keystore
-            else
-              keytool -genkeypair \
-                -keystore debug.keystore \
-                -storepass android \
-                -alias androiddebugkey \
-                -keypass android \
-                -keyalg RSA \
-                -keysize 2048 \
-                -validity 10000 \
-                -dname "CN=Android Debug,O=Android,C=US"
-            fi
-          fi
-          keytool -list -keystore debug.keystore -alias androiddebugkey -storepass android >/dev/null
 
       - name: Verify Java, Gradle Wrapper & Project Task Graph
         run: |
@@ -156,67 +133,26 @@ jobs:
               sys.exit(1)
           PY
 
-      - name: Assemble Debug APK
+      - name: Verify Release Kotlin & Java Compilation (no APK/AAB)
         timeout-minutes: 15
-        run: ./gradlew :app:assembleDebug --no-daemon --max-workers=1 --console=plain --stacktrace -Dorg.gradle.java.home="$JAVA_HOME"
+        run: ./gradlew :app:compileReleaseKotlin :app:compileReleaseJavaWithJavac --no-daemon --max-workers=1 --console=plain --stacktrace -Dorg.gradle.java.home="$JAVA_HOME"
 
-      - name: Verify Release R8 Shrinking, Assets & Secret Absence (Unsigned)
-        timeout-minutes: 20
-        run: |
-          set -euo pipefail
-          ./gradlew :app:assembleRelease :app:bundleRelease --no-daemon --max-workers=1 --console=plain --stacktrace -Dorg.gradle.java.home="$JAVA_HOME"
-          REL_APK="$(find app/build/outputs/apk/release -maxdepth 1 -type f -name '*.apk' -print -quit)"
-          REL_AAB="app/build/outputs/bundle/release/app-release.aab"
-          test -n "$REL_APK" && test -f "$REL_APK"
-          test -f "$REL_AAB"
-          python3 - "$REL_APK" "$REL_AAB" <<'PY'
-          import hashlib, re, sys, zipfile
-          expected = {
-              "tarms_telegram_welcome_original.png": "7be911fa84ae393446b48ad8f6a308452946c560e4c2d7560f2ad6a1bba006a3",
-              "tarms_bot_avatar.jpg": "fe73c5946b3e4ccda55ab293cd112a600761fbc78731f83a93120c4b5087df33",
-          }
-          token_re = re.compile(rb"[0-9]{6,15}:[A-Za-z0-9_-]{25,}")
-          for artifact in sys.argv[1:]:
-              with zipfile.ZipFile(artifact) as zf:
-                  names = zf.namelist()
-                  dex = [n for n in names if n.endswith(".dex")]
-                  assert dex, f"{artifact} contains no DEX files"
-                  print(f"{artifact}: DEX count={len(dex)}")
-                  for asset, digest in expected.items():
-                      matches = [n for n in names if asset in n]
-                      assert matches, f"Missing protected resource in {artifact}: {asset}"
-                      actual = hashlib.sha256(zf.read(matches[0])).hexdigest()
-                      assert actual == digest, f"SHA-256 mismatch for {asset} in {artifact}: {actual} != {digest}"
-                      print(f"Verified {matches[0]} SHA-256={actual}")
-                  for name in names:
-                      if name.endswith((".xml", ".properties", ".json", ".txt", ".dex")):
-                          if token_re.search(zf.read(name)):
-                              raise AssertionError(f"Potential Telegram bot token found in {artifact}:{name}")
-          print("RELEASE_APK_AND_AAB_VERIFIED")
-          PY
-
-      - name: Publish CI Summary (tests, lint, build outputs)
+      - name: Publish CI Summary (tests & lint)
         if: always()
         continue-on-error: true
         env:
           PYTHONIOENCODING: utf-8
         run: |
           python3 - <<'PY'
-          import glob, hashlib, os, xml.etree.ElementTree as ET
+          import glob, os, xml.etree.ElementTree as ET
           from collections import Counter
 
           def one_line(text, limit=240):
               return " ".join((text or "").split())[:limit]
 
-          def sha256(path):
-              h = hashlib.sha256()
-              with open(path, "rb") as f:
-                  for chunk in iter(lambda: f.read(1 << 20), b""):
-                      h.update(chunk)
-              return h.hexdigest()
-
           with open(os.environ["GITHUB_STEP_SUMMARY"], "a", encoding="utf-8") as s:
               print("## T.A.R.M.S. Android CI Summary\n", file=s)
+              print("_Note: CI does not build APKs/AABs. Signed release APK, debug APK, and AAB are produced by `android-release.yml`._\n", file=s)
               total = failed = errors = skipped = 0
               failures = []
               for path in sorted(glob.glob("app/build/test-results/testDebugUnitTest/*.xml")):
@@ -257,32 +193,17 @@ jobs:
                       print("_The lint report could not be parsed._", file=s)
               else:
                   print("_No lint report was produced._", file=s)
-
-              print("\n### Build outputs", file=s)
-              print("| Artifact | Size | SHA-256 |", file=s)
-              print("| --- | ---: | --- |", file=s)
-              for label, path in (
-                  ("Debug APK", "app/build/outputs/apk/debug/app-debug.apk"),
-                  ("Release AAB", "app/build/outputs/bundle/release/app-release.aab"),
-                  ("R8 mapping", "app/build/outputs/mapping/release/mapping.txt"),
-              ):
-                  if os.path.exists(path):
-                      print(f"| {label} | {os.path.getsize(path) / 1048576:.2f} MiB | `{sha256(path)}` |", file=s)
-                  else:
-                      print(f"| {label} | - | _not produced_ |", file=s)
           PY
 
-      - name: Upload Test, Lint & Mapping Reports
+      - name: Upload Test & Lint Reports
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: tarms-ci-reports
           path: |
             app/build/reports/tests/testDebugUnitTest/
             app/build/test-results/testDebugUnitTest/
             app/build/reports/lint-results-debug.*
-            app/build/outputs/mapping/release/mapping.txt
-            app/build/outputs/apk/debug/app-debug.apk
           retention-days: 14
           if-no-files-found: warn
 

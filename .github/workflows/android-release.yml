@@ -33,12 +33,13 @@ env:
 
 jobs:
   build:
-    name: Build, Sign & Verify Release APK and AAB
+    name: Build, Sign & Verify Release APK, Debug APK & AAB
     runs-on: ubuntu-latest
     timeout-minutes: 45
     outputs:
       build_mode: ${{ steps.mode.outputs.build_mode }}
       apk_sha256: ${{ steps.digests.outputs.apk_sha256 }}
+      debug_apk_sha256: ${{ steps.digests.outputs.debug_apk_sha256 }}
       aab_sha256: ${{ steps.digests.outputs.aab_sha256 }}
     steps:
       - name: Resolve build mode
@@ -82,7 +83,7 @@ jobs:
           fi
 
       - name: Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
           fetch-depth: 0
@@ -104,7 +105,7 @@ jobs:
 
       - name: Set up JDK 21
         id: setup-jdk
-        uses: actions/setup-java@v4
+        uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
         with:
           distribution: temurin
           java-version: '21'
@@ -120,21 +121,22 @@ jobs:
           echo "$JDK_PATH/bin" >> "$GITHUB_PATH"
 
       - name: Set up Node.js 22
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: '22'
+          package-manager-cache: false
 
       - name: Set up Android SDK
-        uses: android-actions/setup-android@v4
+        uses: android-actions/setup-android@be39fa834029ff78f1a44aa3bb0819b8fc2bd8fd # v4.0.4
 
       - name: Validate Gradle Wrapper JAR
-        uses: gradle/actions/wrapper-validation@v4
+        uses: gradle/actions/wrapper-validation@e8fca55a592a1b6a1217db26eec54c8faaf5aceb # v6.5.0
 
       - name: Make Gradle Wrapper executable
         run: chmod +x ./gradlew
 
       - name: Set up Gradle (cache disabled for hermetic release builds)
-        uses: gradle/actions/setup-gradle@v4
+        uses: gradle/actions/setup-gradle@e8fca55a592a1b6a1217db26eec54c8faaf5aceb # v6.5.0
         with:
           gradle-version: wrapper
           cache-disabled: true
@@ -176,8 +178,7 @@ jobs:
             fi
           fi
 
-      - name: Materialize debug keystore for test APK
-        if: steps.mode.outputs.build_mode == 'test_apk'
+      - name: Materialize debug keystore
         run: |
           set -euo pipefail
           if [ ! -f debug.keystore ]; then
@@ -201,9 +202,9 @@ jobs:
         timeout-minutes: 25
         run: ./gradlew :app:testDebugUnitTest --no-daemon --max-workers=1 --console=plain --stacktrace -Dorg.gradle.java.home="$JAVA_HOME"
 
-      - name: Build Signed Release APK and AAB
+      - name: Build Signed Release APK, Debug APK & AAB
         if: steps.mode.outputs.build_mode == 'signed_release'
-        timeout-minutes: 25
+        timeout-minutes: 30
         env:
           TARMS_RELEASE_STORE_FILE: ${{ runner.temp }}/tarms-upload-keystore.jks
           TARMS_RELEASE_STORE_PASSWORD: ${{ secrets.ANDROID_UPLOAD_STORE_PASSWORD }}
@@ -212,14 +213,14 @@ jobs:
         run: |
           set -euo pipefail
           ./gradlew :app:verifyReleaseSigningConfig -PrequireSignedRelease=true --no-daemon --console=plain -Dorg.gradle.java.home="$JAVA_HOME"
-          ./gradlew :app:assembleRelease :app:bundleRelease --no-daemon --max-workers=1 --console=plain --stacktrace -Dorg.gradle.java.home="$JAVA_HOME"
+          ./gradlew :app:assembleDebug :app:assembleRelease :app:bundleRelease --no-daemon --max-workers=1 --console=plain --stacktrace -Dorg.gradle.java.home="$JAVA_HOME"
 
       - name: Build Installable Test APK (Debug-Signed)
         if: steps.mode.outputs.build_mode == 'test_apk'
         timeout-minutes: 20
         run: ./gradlew :app:assembleDebug --no-daemon --max-workers=1 --console=plain --stacktrace -Dorg.gradle.java.home="$JAVA_HOME"
 
-      - name: Verify Signed Release APK, 16 KB Alignment, Signature, DEX, Assets & Secret Absence
+      - name: Verify Signed Release APK, Debug APK, AAB, Signatures, Alignment & Secret Absence
         if: steps.mode.outputs.build_mode == 'signed_release'
         run: |
           set -euo pipefail
@@ -227,14 +228,17 @@ jobs:
           test -x "$BUILD_TOOLS/zipalign"
           test -x "$BUILD_TOOLS/apksigner"
           APK="app/build/outputs/apk/release/app-release.apk"
+          DEBUG_APK="app/build/outputs/apk/debug/app-debug.apk"
           AAB="app/build/outputs/bundle/release/app-release.aab"
           MAPPING="app/build/outputs/mapping/release/mapping.txt"
           test -f "$APK"
+          test -f "$DEBUG_APK"
           test -f "$AAB"
           test -s "$MAPPING"
           "$BUILD_TOOLS/zipalign" -c -P 16 4 "$APK"
           "$BUILD_TOOLS/apksigner" verify --print-certs "$APK"
-          python3 - "$APK" "$AAB" <<'PY'
+          "$BUILD_TOOLS/apksigner" verify --print-certs "$DEBUG_APK"
+          python3 - "$APK" "$DEBUG_APK" "$AAB" <<'PY'
           import hashlib, re, sys, zipfile
           expected = {
               "tarms_telegram_welcome_original.png": "7be911fa84ae393446b48ad8f6a308452946c560e4c2d7560f2ad6a1bba006a3",
@@ -255,9 +259,9 @@ jobs:
                       if name.endswith((".xml", ".properties", ".json", ".txt", ".dex")):
                           if token_re.search(zf.read(name)):
                               raise AssertionError(f"Potential Telegram bot token found in {artifact}:{name}")
-          print("APK_AND_AAB_INTEGRITY_VERIFIED")
+          print("RELEASE_APK_DEBUG_APK_AND_AAB_VERIFIED")
           PY
-          sha256sum "$APK" "$AAB" > release-checksums.sha256
+          sha256sum "$APK" "$DEBUG_APK" "$AAB" > release-checksums.sha256
           cat release-checksums.sha256
 
       - name: Verify Test APK Signature & Record Digest
@@ -283,27 +287,32 @@ jobs:
         run: |
           set -euo pipefail
           apk="app/build/outputs/apk/release/app-release.apk"
+          debug_apk="app/build/outputs/apk/debug/app-debug.apk"
           aab="app/build/outputs/bundle/release/app-release.aab"
           apk_sha="$(sha256sum "$apk" | cut -d' ' -f1)"
+          debug_apk_sha="$(sha256sum "$debug_apk" | cut -d' ' -f1)"
           aab_sha="$(sha256sum "$aab" | cut -d' ' -f1)"
           echo "apk_sha256=${apk_sha}" >> "$GITHUB_OUTPUT"
+          echo "debug_apk_sha256=${debug_apk_sha}" >> "$GITHUB_OUTPUT"
           echo "aab_sha256=${aab_sha}" >> "$GITHUB_OUTPUT"
           {
-            echo "### Signed Release Candidate"
+            echo "### Signed Release Artifacts"
             echo
             echo "| File | Size | SHA-256 |"
             echo "| --- | ---: | --- |"
             echo "| \`app-release.apk\` | $(du -h "$apk" | cut -f1) | \`${apk_sha}\` |"
+            echo "| \`app-debug.apk\` | $(du -h "$debug_apk" | cut -f1) | \`${debug_apk_sha}\` |"
             echo "| \`app-release.aab\` | $(du -h "$aab" | cut -f1) | \`${aab_sha}\` |"
           } >> "$GITHUB_STEP_SUMMARY"
 
-      - name: Upload Release Candidate Artifacts, Mapping & SHA-256 Checksums
+      - name: Upload Release Candidate Artifacts, Debug APK, Mapping & SHA-256 Checksums
         if: success() && steps.mode.outputs.build_mode == 'signed_release'
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: tarms-release-candidate
           path: |
             app/build/outputs/apk/release/*.apk
+            app/build/outputs/apk/debug/app-debug.apk
             app/build/outputs/bundle/release/*.aab
             app/build/outputs/mapping/release/mapping.txt
             release-checksums.sha256
@@ -312,7 +321,7 @@ jobs:
 
       - name: Upload Test APK Artifact (NOT FOR PRODUCTION)
         if: success() && steps.mode.outputs.build_mode == 'test_apk'
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: tarms-test-apk
           path: |
@@ -323,7 +332,7 @@ jobs:
 
       - name: Upload failure diagnostics (test reports only)
         if: failure()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: tarms-release-diagnostics
           path: |
@@ -355,7 +364,7 @@ jobs:
       TAG: ${{ github.ref_name }}
     steps:
       - name: Download verified release candidate
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: tarms-release-candidate
           path: candidate
@@ -363,13 +372,15 @@ jobs:
       - name: Re-verify digests & stage release assets
         env:
           EXPECTED_APK_SHA256: ${{ needs.build.outputs.apk_sha256 }}
+          EXPECTED_DEBUG_APK_SHA256: ${{ needs.build.outputs.debug_apk_sha256 }}
           EXPECTED_AAB_SHA256: ${{ needs.build.outputs.aab_sha256 }}
         run: |
           set -euo pipefail
           apk="$(find candidate -type f -name 'app-release.apk' -print -quit)"
+          debug_apk="$(find candidate -type f -name 'app-debug.apk' -print -quit)"
           aab="$(find candidate -type f -name 'app-release.aab' -print -quit)"
-          test -n "$apk" && test -n "$aab"
-          for pair in "$apk:$EXPECTED_APK_SHA256" "$aab:$EXPECTED_AAB_SHA256"; do
+          test -n "$apk" && test -n "$debug_apk" && test -n "$aab"
+          for pair in "$apk:$EXPECTED_APK_SHA256" "$debug_apk:$EXPECTED_DEBUG_APK_SHA256" "$aab:$EXPECTED_AAB_SHA256"; do
             f="${pair%%:*}"
             exp="${pair##*:}"
             act="$(sha256sum "$f" | cut -d' ' -f1)"
@@ -381,12 +392,13 @@ jobs:
           base="TARMS-${TAG}"
           mkdir -p release-assets
           cp -- "$apk" "release-assets/${base}.apk"
+          cp -- "$debug_apk" "release-assets/${base}-debug.apk"
           cp -- "$aab" "release-assets/${base}.aab"
-          (cd release-assets && sha256sum -- "${base}.apk" "${base}.aab" > SHA256SUMS.txt)
+          (cd release-assets && sha256sum -- "${base}.apk" "${base}-debug.apk" "${base}.aab" > SHA256SUMS.txt)
 
       - name: Attest build provenance (public repositories)
         if: ${{ !github.event.repository.private }}
-        uses: actions/attest-build-provenance@v2
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
         with:
           subject-path: |
             release-assets/*.apk
