@@ -3,22 +3,15 @@ name: T.A.R.M.S. Android Release Build
 on:
   workflow_dispatch:
     inputs:
-      build_mode:
-        description: "Build mode (use test_apk for a debug-signed APK without upload secrets)"
-        type: choice
-        default: signed_release
-        options:
-          - signed_release
-          - test_apk
       disable_r8:
-        description: "A/B isolation only: disable R8 minification & resource shrinking for signed_release"
+        description: "A/B isolation only: disable R8 minification & resource shrinking (manual runs only)"
         type: boolean
         default: false
   push:
     tags:
       - "v*"
 
-# Least privilege by default. Only the `publish` job below raises permissions, and only for itself.
+# Least privilege by default; only the `publish` job elevates permissions for draft releases.
 permissions:
   contents: read
 
@@ -33,71 +26,72 @@ defaults:
 env:
   EXPECTED_JAVA_MAJOR: '21'
   EXPECTED_GRADLE_VERSION: '9.3.1'
+  EXPECTED_NODE_MIN_MAJOR: '22'
+  EXPECTED_NODE_MIN_MINOR: '13'
   RELEASE_BRANCH: main
 
 jobs:
   build:
     name: Build, Verify & Sign T.A.R.M.S. Release
     runs-on: ubuntu-latest
-    timeout-minutes: 45
+    timeout-minutes: 50
     outputs:
-      build_mode: ${{ steps.mode.outputs.build_mode }}
       disable_r8: ${{ steps.mode.outputs.disable_r8 }}
       apk_sha256: ${{ steps.digests.outputs.apk_sha256 }}
       aab_sha256: ${{ steps.digests.outputs.aab_sha256 }}
+      cert_sha256: ${{ steps.keystore.outputs.cert_sha256 }}
 
     steps:
-      - name: Resolve build mode
+      - name: Resolve R8 mode
         id: mode
         env:
-          REQUESTED_MODE: ${{ inputs.build_mode }}
           REQUESTED_DISABLE_R8: ${{ inputs.disable_r8 }}
         run: |
           set -euo pipefail
           if [ "$GITHUB_REF_TYPE" = "tag" ] || [ "$GITHUB_EVENT_NAME" != "workflow_dispatch" ]; then
-            EFFECTIVE_MODE="signed_release"
             EFFECTIVE_DISABLE_R8="false"
           else
-            EFFECTIVE_MODE="${REQUESTED_MODE:-signed_release}"
             EFFECTIVE_DISABLE_R8="${REQUESTED_DISABLE_R8:-false}"
           fi
-          case "$EFFECTIVE_MODE" in
-            signed_release|test_apk) ;;
+          case "$EFFECTIVE_DISABLE_R8" in
+            true|false) ;;
             *)
-              echo "::error title=Invalid build mode::Unsupported build_mode '${EFFECTIVE_MODE}'."
+              echo "::error title=Invalid disable_r8 input::Expected 'true' or 'false', got '${EFFECTIVE_DISABLE_R8}'."
               exit 1
               ;;
           esac
-          echo "build_mode=${EFFECTIVE_MODE}" >> "$GITHUB_OUTPUT"
           echo "disable_r8=${EFFECTIVE_DISABLE_R8}" >> "$GITHUB_OUTPUT"
-          echo "**Build mode:** \`${EFFECTIVE_MODE}\` (disable_r8=\`${EFFECTIVE_DISABLE_R8}\`)" >> "$GITHUB_STEP_SUMMARY"
+          if [ "$EFFECTIVE_DISABLE_R8" = "true" ]; then
+            echo "**R8 Mode:** Disabled (\`A/B isolation build\`)" >> "$GITHUB_STEP_SUMMARY"
+          else
+            echo "**R8 Mode:** Enabled (\`standard release candidate\`)" >> "$GITHUB_STEP_SUMMARY"
+          fi
 
-      - name: Validate release signing secrets exist
-        if: steps.mode.outputs.build_mode == 'signed_release'
+      - name: Require release signing secrets (fail fast)
         env:
           HAS_KEYSTORE: ${{ secrets.ANDROID_UPLOAD_KEYSTORE_BASE64 != '' }}
           HAS_STORE_PASS: ${{ secrets.ANDROID_UPLOAD_STORE_PASSWORD != '' }}
           HAS_KEY_ALIAS: ${{ secrets.ANDROID_UPLOAD_KEY_ALIAS != '' }}
           HAS_KEY_PASS: ${{ secrets.ANDROID_UPLOAD_KEY_PASSWORD != '' }}
         run: |
+          set -euo pipefail
           missing=()
           [ "$HAS_KEYSTORE" = "true" ] || missing+=("ANDROID_UPLOAD_KEYSTORE_BASE64")
           [ "$HAS_STORE_PASS" = "true" ] || missing+=("ANDROID_UPLOAD_STORE_PASSWORD")
           [ "$HAS_KEY_ALIAS" = "true" ] || missing+=("ANDROID_UPLOAD_KEY_ALIAS")
           [ "$HAS_KEY_PASS" = "true" ] || missing+=("ANDROID_UPLOAD_KEY_PASSWORD")
           if [ "${#missing[@]}" -gt 0 ]; then
-            echo "::error title=Release signing not configured::Missing required secrets (${missing[*]}). Configure them in GitHub Actions Secrets, or run manually with build_mode=test_apk."
+            echo "::error title=Release signing secrets missing::Configure all required GitHub Actions secrets: ${missing[*]}"
             {
-              echo "### Release signing secrets missing"
+              echo "### Release build blocked: missing signing secrets"
               echo
               for name in "${missing[@]}"; do
                 echo "- \`${name}\`"
               done
-              echo
-              echo "For a debug-signed installable APK, re-run manually with \`build_mode: test_apk\`."
             } >> "$GITHUB_STEP_SUMMARY"
             exit 1
           fi
+          echo "OK: All four ANDROID_UPLOAD_* signing secrets are present."
 
       - name: Checkout repository
         uses: actions/checkout@v4
@@ -105,7 +99,7 @@ jobs:
           persist-credentials: false
           fetch-depth: 0
 
-      - name: Validate release tag is reachable from ${{ env.RELEASE_BRANCH }}
+      - name: Validate release tag (semver & reachability from ${{ env.RELEASE_BRANCH }})
         if: github.ref_type == 'tag'
         env:
           TAG: ${{ github.ref_name }}
@@ -119,6 +113,7 @@ jobs:
             echo "::error title=Tag is not on ${RELEASE_BRANCH}::Commit ${GITHUB_SHA} is not reachable from origin/${RELEASE_BRANCH}."
             exit 1
           fi
+          echo "OK: Tag ${TAG} is valid semver and reachable from origin/${RELEASE_BRANCH}."
 
       - name: Set up JDK 21
         id: setup-jdk
@@ -129,13 +124,15 @@ jobs:
 
       - name: Explicitly configure JAVA_HOME and PATH
         run: |
+          set -euo pipefail
           JDK_PATH="${{ steps.setup-jdk.outputs.path }}"
           if [ -z "$JDK_PATH" ] || [ ! -x "$JDK_PATH/bin/java" ]; then
-            echo "Resolved JDK path is invalid: '$JDK_PATH'"
+            echo "::error title=Invalid JDK path::Resolved JDK path is invalid: '${JDK_PATH}'"
             exit 1
           fi
           echo "JAVA_HOME=$JDK_PATH" >> "$GITHUB_ENV"
           echo "$JDK_PATH/bin" >> "$GITHUB_PATH"
+          echo "Configured JAVA_HOME=$JDK_PATH"
 
       - name: Set up Node.js 22
         uses: actions/setup-node@v4
@@ -146,26 +143,56 @@ jobs:
       - name: Make Gradle Wrapper executable
         run: chmod +x ./gradlew
 
-      # Release builds disable Gradle caching for hermetic output.
+      # Disable Gradle caching on release builds for hermetic, reproducible output.
       - name: Set up Gradle (Wrapper, cache disabled)
         uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: wrapper
           cache-disabled: true
 
-      - name: Run version alignment, secret scan, backend & Mini App checks
+      - name: Verify Java 21, Gradle 9.3.1, Node >= 22.13.0 & version alignment
         run: |
           set -euo pipefail
           bash scripts/check-build-versions.sh
-          if grep -rnE '[0-9]{6,15}:[A-Za-z0-9_-]{25,}' app/src/main backend/src backend/migrations mini-app .github README.md docs; then
-            echo "Detected potential Telegram bot token in production source or docs."
+
+          JAVA_VER_OUT="$("$JAVA_HOME/bin/java" -version 2>&1)"
+          echo "$JAVA_VER_OUT"
+          if ! echo "$JAVA_VER_OUT" | grep -Eq "version \"${EXPECTED_JAVA_MAJOR}\."; then
+            echo "::error title=Java version mismatch::Expected JDK ${EXPECTED_JAVA_MAJOR}."
             exit 1
           fi
+
+          if ! grep -Eq "distributionUrl=.*gradle-${EXPECTED_GRADLE_VERSION}-" gradle/wrapper/gradle-wrapper.properties; then
+            echo "::error title=Gradle Wrapper mismatch::gradle-wrapper.properties does not pin Gradle ${EXPECTED_GRADLE_VERSION}."
+            cat gradle/wrapper/gradle-wrapper.properties
+            exit 1
+          fi
+          GRADLE_VER_OUT="$(./gradlew --version --no-daemon -Dorg.gradle.java.home="$JAVA_HOME")"
+          echo "$GRADLE_VER_OUT"
+          if ! echo "$GRADLE_VER_OUT" | grep -q "Gradle ${EXPECTED_GRADLE_VERSION}"; then
+            echo "::error title=Gradle runtime mismatch::Expected Gradle ${EXPECTED_GRADLE_VERSION}."
+            exit 1
+          fi
+
+          node -e "const [maj, min] = process.versions.node.split('.').map(Number); const reqMaj = Number(process.env.EXPECTED_NODE_MIN_MAJOR); const reqMin = Number(process.env.EXPECTED_NODE_MIN_MINOR); if (maj < reqMaj || (maj === reqMaj && min < reqMin)) { console.error('Node >= ' + reqMaj + '.' + reqMin + '.0 required, got ' + process.versions.node); process.exit(1); } console.log('OK: Node ' + process.versions.node);"
+
+      - name: Verify no hardcoded secrets in source, workflows or docs
+        run: |
+          set -euo pipefail
+          if grep -rnE '[0-9]{6,15}:[A-Za-z0-9_-]{25,}' app/src/main backend/src backend/migrations mini-app .github README.md docs; then
+            echo "::error title=Secret detected::Potential Telegram bot token found in repository source or docs."
+            exit 1
+          fi
+          echo "OK: No hardcoded Telegram bot tokens detected."
+
+      - name: Verify backend and Telegram Mini App
+        run: |
+          set -euo pipefail
           (cd backend && npm run check && npm test)
           node mini-app/verify.mjs
 
-      - name: Materialize and validate ephemeral upload keystore
-        if: steps.mode.outputs.build_mode == 'signed_release'
+      - name: Decode and validate upload signing keystore
+        id: keystore
         env:
           KEYSTORE_B64: ${{ secrets.ANDROID_UPLOAD_KEYSTORE_BASE64 }}
           KEY_ALIAS: ${{ secrets.ANDROID_UPLOAD_KEY_ALIAS }}
@@ -182,6 +209,11 @@ jobs:
           fi
           CERT_INFO="$(keytool -list -v -keystore "$KS_FILE" -alias "$KEY_ALIAS" -storepass:env STORE_PASS)"
           grep -E "Alias name:|Valid from:|SHA1:|SHA256:" <<<"$CERT_INFO"
+          CERT_SHA256="$(awk '/SHA256:/ { gsub(/:/, "", $2); print toupper($2); exit }' <<<"$CERT_INFO")"
+          if [ -z "$CERT_SHA256" ] || [ "${#CERT_SHA256}" -ne 64 ]; then
+            echo "::error title=Invalid certificate fingerprint::Could not extract SHA-256 fingerprint for alias '${KEY_ALIAS}'."
+            exit 1
+          fi
           VALID_UNTIL="$(awk '/until:/ { sub(/.*until: /, ""); print; exit }' <<<"$CERT_INFO")"
           if EXPIRY_EPOCH="$(date -u -d "$VALID_UNTIL" +%s 2>/dev/null)"; then
             DAYS_LEFT=$(( (EXPIRY_EPOCH - $(date -u +%s)) / 86400 ))
@@ -192,15 +224,19 @@ jobs:
               echo "::warning title=Upload certificate expires soon::Expires on ${VALID_UNTIL} (${DAYS_LEFT} days left)."
             fi
           fi
-          # Persist keystore path for subsequent steps
           echo "KS_FILE=$KS_FILE" >> "$GITHUB_ENV"
+          echo "CERT_SHA256=$CERT_SHA256" >> "$GITHUB_ENV"
+          echo "cert_sha256=$CERT_SHA256" >> "$GITHUB_OUTPUT"
 
-      - name: Run unit and Robolectric tests
+      - name: Run Android unit and Robolectric tests
         timeout-minutes: 20
         run: ./gradlew :app:testDebugUnitTest --no-daemon --stacktrace -Dorg.gradle.java.home="$JAVA_HOME"
 
-      - name: Verify release signing configuration and build Signed APK + AAB
-        if: steps.mode.outputs.build_mode == 'signed_release'
+      - name: Run Android Lint
+        timeout-minutes: 15
+        run: ./gradlew :app:lintDebug --no-daemon --stacktrace -Dorg.gradle.java.home="$JAVA_HOME"
+
+      - name: Clean stale outputs, validate signing config & build Signed APK + AAB
         timeout-minutes: 25
         env:
           TARMS_RELEASE_STORE_FILE: ${{ env.KS_FILE }}
@@ -214,11 +250,13 @@ jobs:
           GRADLE_R8_FLAG=()
           if [ "$DISABLE_R8" = "true" ]; then
             GRADLE_R8_FLAG+=("-PTARMS_RELEASE_DISABLE_R8=true")
+            echo "Building signed release APK + AAB with R8 DISABLED (A/B isolation mode)."
+          else
+            echo "Building signed release APK + AAB with R8 ENABLED (standard release mode)."
           fi
           ./gradlew :app:verifyReleaseSigningConfig -PrequireSignedRelease=true "${GRADLE_R8_FLAG[@]}" :app:assembleRelease :app:bundleRelease --no-daemon --stacktrace -Dorg.gradle.java.home="$JAVA_HOME"
 
-      - name: Verify signed release APK & AAB signatures, alignment & assets
-        if: steps.mode.outputs.build_mode == 'signed_release'
+      - name: Verify APK & AAB signatures, cert match, alignment, DEX, services & assets
         run: |
           set -euo pipefail
           apk="app/build/outputs/apk/release/app-release.apk"
@@ -231,44 +269,90 @@ jobs:
             echo "::error title=Missing signed AAB::Expected ${aab}."
             exit 1
           fi
+
           SDK_ROOT="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-}}"
           BT="$(find "$SDK_ROOT/build-tools" -maxdepth 1 -mindepth 1 2>/dev/null | sort -V | tail -n 1)"
           if [ -z "$BT" ] || [ ! -x "$BT/apksigner" ] || [ ! -x "$BT/zipalign" ]; then
             echo "::error title=Android build-tools missing::Could not locate apksigner/zipalign under '$SDK_ROOT/build-tools'."
             exit 1
           fi
+
+          # 16 KB page-size alignment check (Android 15+)
           "$BT/zipalign" -c -P 16 4 "$apk"
-          "$BT/apksigner" verify --verbose --print-certs "$apk"
-          jarsigner -verify "$aab"
+
+          # Verify APK signature and exact certificate match against upload keystore
+          APKSIGNER_OUT="$("$BT/apksigner" verify --verbose --print-certs "$apk")"
+          echo "$APKSIGNER_OUT"
+          APK_CERT_SHA256="$(awk '/certificate SHA-256 digest:/ { print toupper($NF); exit }' <<<"$APKSIGNER_OUT")"
+          if [ "$APK_CERT_SHA256" != "$CERT_SHA256" ]; then
+            echo "::error title=APK certificate mismatch::APK cert SHA-256 (${APK_CERT_SHA256}) != upload keystore (${CERT_SHA256})."
+            exit 1
+          fi
+          echo "OK: APK signing certificate matches upload keystore (${APK_CERT_SHA256})."
+
+          # Verify AAB signature and exact certificate match against upload keystore
+          JARSIGNER_OUT="$(jarsigner -verify "$aab")"
+          echo "$JARSIGNER_OUT"
+          if ! grep -q "jar verified" <<<"$JARSIGNER_OUT"; then
+            echo "::error title=AAB verification failed::jarsigner did not report 'jar verified.' for ${aab}."
+            exit 1
+          fi
+          AAB_CERT_OUT="$(keytool -printcert -jarfile "$aab")"
+          AAB_CERT_SHA256="$(awk '/SHA256:/ { gsub(/:/, "", $2); print toupper($2); exit }' <<<"$AAB_CERT_OUT")"
+          if [ "$AAB_CERT_SHA256" != "$CERT_SHA256" ]; then
+            echo "::error title=AAB certificate mismatch::AAB cert SHA-256 (${AAB_CERT_SHA256}) != upload keystore (${CERT_SHA256})."
+            exit 1
+          fi
+          echo "OK: AAB signing certificate matches upload keystore (${AAB_CERT_SHA256})."
+
+          # Verify DEX, coroutines ServiceLoader providers, and exact Telegram media SHA-256 on BOTH APK and AAB
           python3 - "$apk" "$aab" <<'PY'
           import hashlib, sys, zipfile
-          expected = {
+
+          expected_assets = {
               "tarms_telegram_welcome_original.png": "7be911fa84ae393446b48ad8f6a308452946c560e4c2d7560f2ad6a1bba006a3",
               "tarms_bot_avatar.jpg": "fe73c5946b3e4ccda55ab293cd112a600761fbc78731f83a93120c4b5087df33",
           }
-          for label, path, res_prefix in [("APK", sys.argv[1], "res/"), ("AAB", sys.argv[2], "base/res/")]:
+          expected_services = [
+              "META-INF/services/kotlinx.coroutines.CoroutineExceptionHandler",
+              "META-INF/services/kotlinx.coroutines.internal.MainDispatcherFactory",
+          ]
+
+          targets = [
+              ("APK", sys.argv[1], "res/", ""),
+              ("AAB", sys.argv[2], "base/res/", "base/root/"),
+          ]
+
+          for label, path, res_prefix, svc_prefix in targets:
               with zipfile.ZipFile(path) as z:
-                  res_hashes = {
-                      hashlib.sha256(z.read(name)).hexdigest(): name
-                      for name in z.namelist()
-                      if name.startswith(res_prefix)
-                  }
-                  dex_files = [n for n in z.namelist() if n.endswith(".dex")]
+                  names = set(z.namelist())
+                  dex_files = sorted(n for n in names if n.endswith(".dex"))
                   if not dex_files:
                       raise SystemExit(f"ERROR: Release {label} contains no DEX files.")
-              missing = [asset for asset, digest in expected.items() if digest not in res_hashes]
-              if missing:
-                  raise SystemExit(f"ERROR: Release {label} missing required Telegram media assets: {missing}")
-              print(f"OK: Verified {label} ({len(dex_files)} DEX file(s) and required Telegram media assets) in {path}")
+
+                  missing_svcs = [s for s in expected_services if f"{svc_prefix}{s}" not in names]
+                  if missing_svcs:
+                      raise SystemExit(
+                          f"ERROR: Release {label} missing coroutines META-INF/services entries: {missing_svcs}"
+                      )
+
+                  res_hashes = {
+                      hashlib.sha256(z.read(n)).hexdigest(): n
+                      for n in names
+                      if n.startswith(res_prefix) and not n.endswith("/")
+                  }
+                  missing_assets = [a for a, digest in expected_assets.items() if digest not in res_hashes]
+                  if missing_assets:
+                      raise SystemExit(f"ERROR: Release {label} missing required Telegram media assets: {missing_assets}")
+
+              print(
+                  f"OK: {label} verified ({len(dex_files)} DEX: {dex_files}, "
+                  f"{len(expected_services)} coroutines service files, "
+                  f"{len(expected_assets)} Telegram media assets) in {path}"
+              )
           PY
 
-      - name: Build Installable Test APK (Debug-Signed)
-        if: steps.mode.outputs.build_mode == 'test_apk'
-        timeout-minutes: 20
-        run: ./gradlew :app:assembleDebug --no-daemon --stacktrace -Dorg.gradle.java.home="$JAVA_HOME"
-
-      - name: Record signed release asset digests
-        if: steps.mode.outputs.build_mode == 'signed_release'
+      - name: Record artifact checksums and summary
         id: digests
         run: |
           set -euo pipefail
@@ -284,29 +368,17 @@ jobs:
           {
             echo "### T.A.R.M.S. Signed Release Candidate"
             echo
+            echo "- **Upload Cert SHA-256:** \`${CERT_SHA256}\`"
+            echo "- **All Verification Gates:** PASSED (Java 21, Gradle 9.3.1, Node >= 22.13, Secret Scan, Backend, Mini App, Unit/Robolectric Tests, Android Lint, Signatures, 16 KB Alignment, DEX, ServiceLoader, Media Assets)"
+            echo
             echo "| File | Size | SHA-256 |"
             echo "| --- | ---: | --- |"
             echo "| \`app-release.apk\` | $(du -h "$apk" | cut -f1) | \`${apk_sha}\` |"
             echo "| \`app-release.aab\` | $(du -h "$aab" | cut -f1) | \`${aab_sha}\` |"
           } >> "$GITHUB_STEP_SUMMARY"
 
-      - name: Record test APK digest
-        if: steps.mode.outputs.build_mode == 'test_apk'
-        run: |
-          set -euo pipefail
-          apk="app/build/outputs/apk/debug/app-debug.apk"
-          apk_sha="$(sha256sum "$apk" | awk '{print $1}')"
-          sha256sum "$apk" > release-checksums.sha256
-          {
-            echo "### T.A.R.M.S. TEST BUILD — NOT FOR PLAY STORE"
-            echo
-            echo "| File | Size | SHA-256 |"
-            echo "| --- | ---: | --- |"
-            echo "| \`app-debug.apk\` | $(du -h "$apk" | cut -f1) | \`${apk_sha}\` |"
-          } >> "$GITHUB_STEP_SUMMARY"
-
-      - name: Upload Release Candidate Artifacts & Checksums
-        if: success() && steps.mode.outputs.build_mode == 'signed_release'
+      - name: Upload Signed Release Candidate & Checksums
+        if: success()
         uses: actions/upload-artifact@v4
         with:
           name: tarms-release-candidate
@@ -318,7 +390,7 @@ jobs:
           if-no-files-found: error
 
       - name: Upload R8 Mapping File
-        if: success() && steps.mode.outputs.build_mode == 'signed_release' && steps.mode.outputs.disable_r8 != 'true'
+        if: success() && steps.mode.outputs.disable_r8 != 'true'
         uses: actions/upload-artifact@v4
         with:
           name: tarms-release-mapping
@@ -326,38 +398,39 @@ jobs:
           retention-days: 14
           if-no-files-found: error
 
-      - name: Upload Test APK Artifact
-        if: success() && steps.mode.outputs.build_mode == 'test_apk'
+      - name: Upload Android Unit Test Reports
+        if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: tarms-test-apk
-          path: |
-            app/build/outputs/apk/debug/app-debug.apk
-            release-checksums.sha256
-          retention-days: 14
-          if-no-files-found: error
-
-      - name: Upload failure diagnostics (reports only)
-        if: failure()
-        uses: actions/upload-artifact@v4
-        with:
-          name: tarms-release-diagnostics
+          name: tarms-release-unit-test-reports
           path: |
             app/build/reports/tests/testDebugUnitTest/
             app/build/test-results/testDebugUnitTest/
-          retention-days: 7
-          if-no-files-found: ignore
+          retention-days: 14
+          if-no-files-found: warn
 
-      - name: Securely clean up temporary signing keystore
+      - name: Upload Android Lint Reports
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: tarms-release-lint-reports
+          path: |
+            app/build/reports/lint-results-debug.html
+            app/build/reports/lint-results-debug.xml
+          retention-days: 14
+          if-no-files-found: warn
+
+      - name: Securely remove temporary upload keystore
         if: always()
         run: |
-          if [ -f "${{ env.KS_FILE }}" ]; then
-            shred -u "${{ env.KS_FILE }}" 2>/dev/null || rm -f "${{ env.KS_FILE }}"
+          if [ -n "${KS_FILE:-}" ] && [ -f "$KS_FILE" ]; then
+            shred -u "$KS_FILE" 2>/dev/null || rm -f "$KS_FILE"
+            echo "OK: Temporary upload keystore removed."
           fi
 
   publish:
     name: Create Draft GitHub Release
-    if: github.ref_type == 'tag' && needs.build.outputs.build_mode == 'signed_release'
+    if: github.ref_type == 'tag'
     needs: build
     runs-on: ubuntu-latest
     timeout-minutes: 15
@@ -403,6 +476,7 @@ jobs:
           cp -- "$apk" "release-assets/${base}.apk"
           cp -- "$aab" "release-assets/${base}.aab"
           (cd release-assets && sha256sum -- "${base}.apk" "${base}.aab" > SHA256SUMS.txt)
+          echo "OK: Staged ${base}.apk, ${base}.aab, and SHA256SUMS.txt."
 
       - name: Attest build provenance (public repositories)
         if: ${{ !github.event.repository.private }}
@@ -425,6 +499,8 @@ jobs:
               exit 1
             fi
             gh release upload "$TAG" release-assets/* --clobber
+            echo "OK: Refreshed assets on existing draft release ${TAG}."
           else
             gh release create "$TAG" release-assets/* "${flags[@]}"
+            echo "OK: Created draft release ${TAG}."
           fi
