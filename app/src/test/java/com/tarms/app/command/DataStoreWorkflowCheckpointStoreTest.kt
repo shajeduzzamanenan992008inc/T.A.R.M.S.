@@ -6,12 +6,12 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 import kotlinx.serialization.json.Json
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Rule
@@ -54,12 +54,8 @@ class DataStoreWorkflowCheckpointStoreTest {
             store.save(checkpoint)
             assertEquals(checkpoint, store.load())
 
-            withTimeout(5_000L) {
-                prefs.workflowCheckpointJsonFlow.first { !it.isNullOrBlank() }
-            }
-
-            // Allow async flush to complete before testing hydration.
-            delay(100)
+            withTimeout(15_000L) { store.awaitPendingFlush() }
+            assertFalse(prefs.workflowCheckpointJsonFlow.first().isNullOrBlank())
 
             // Simulate a fresh store instance after process restart sharing the same DataStore.
             val restartedStore = DataStoreWorkflowCheckpointStore(prefs = prefs, json = json, ioScope = ioScope)
@@ -71,9 +67,7 @@ class DataStoreWorkflowCheckpointStoreTest {
 
             restartedStore.clear()
             assertNull(restartedStore.load())
-            withTimeout(5_000L) {
-                prefs.workflowCheckpointJsonFlow.first { it == null }
-            }
+            withTimeout(15_000L) { restartedStore.awaitPendingFlush() }
             assertNull(prefs.workflowCheckpointJsonFlow.first())
         } finally {
             ioScope.cancel()

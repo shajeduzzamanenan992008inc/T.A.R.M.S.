@@ -2,7 +2,9 @@ package com.tarms.app.command
 
 import com.tarms.app.data.preferences.TarmsPreferencesDataSource
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
@@ -40,6 +42,10 @@ class DataStoreWorkflowCheckpointStore internal constructor(
     )
 
     private val persistMutex = Mutex()
+    private val flushLock = Any()
+
+    @Volatile
+    private var flushTail: Job? = null
 
     @Volatile
     private var cached: WorkflowCheckpoint? = null
@@ -73,13 +79,28 @@ class DataStoreWorkflowCheckpointStore internal constructor(
         scheduleFlush()
     }
 
+    /**
+     * Suspends until every flush scheduled so far has completed. Flushes are chained in launch
+     * order, so joining the newest job also waits for all earlier ones.
+     */
+    internal suspend fun awaitPendingFlush() {
+        val tail = synchronized(flushLock) { flushTail }
+        tail?.join()
+    }
+
     private fun scheduleFlush() {
-        ioScope.launch {
-            persistMutex.withLock {
-                val snapshot = cached
-                val encoded = snapshot?.let { runCatching { json.encodeToString(it) }.getOrNull() }
-                runCatching { prefs.saveWorkflowCheckpointJson(encoded) }
+        synchronized(flushLock) {
+            val previous = flushTail
+            val next = ioScope.launch(start = CoroutineStart.LAZY) {
+                previous?.join()
+                persistMutex.withLock {
+                    val snapshot = cached
+                    val encoded = snapshot?.let { runCatching { json.encodeToString(it) }.getOrNull() }
+                    runCatching { prefs.saveWorkflowCheckpointJson(encoded) }
+                }
             }
+            flushTail = next
+            next.start()
         }
     }
 }
