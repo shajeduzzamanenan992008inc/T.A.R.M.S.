@@ -98,8 +98,8 @@
 # Keep ML Kit / Firebase component registrars and language-id internals.
 # MlKitInitProvider discovers registrars by name and creates them by reflection.
 -keep class * implements com.google.firebase.components.ComponentRegistrar { *; }
--keep class com.google.mlkit.nl.languageid.internal.ThickLanguageIdentifier { *; }
--keep class com.google.mlkit.nl.languageid.internal.LanguageIdentificationJni { *; }
+-keep class com.google.mlkit.common.** { *; }
+-keep class com.google.mlkit.nl.languageid.** { *; }
 
 # Keep Hilt ViewModel constructors (HiltViewModelFactory creates them by reflection).
 -keepclassmembers @dagger.hilt.android.lifecycle.HiltViewModel class * { <init>(...); }
