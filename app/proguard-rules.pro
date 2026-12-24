@@ -87,6 +87,23 @@
 -keep class * extends androidx.work.Worker { *; }
 -keepclassmembers class * extends androidx.work.Worker { *; }
 
+# AGP 9 enables strict full-mode keep rules: a class-only -keep rule no longer keeps
+# constructors. WorkManager/Room create these classes by reflection at app startup, so
+# their no-arg constructors must be kept explicitly or release builds crash on launch.
+-keep class * extends androidx.room.RoomDatabase { <init>(); }
+-keep class androidx.work.impl.WorkDatabase_Impl { *; }
+-keep class * extends androidx.work.InputMerger { <init>(); }
+-keep class androidx.work.WorkManagerInitializer { *; }
+
+# Keep ML Kit / Firebase component registrars and language-id internals.
+# MlKitInitProvider discovers registrars by name and creates them by reflection.
+-keep class * implements com.google.firebase.components.ComponentRegistrar { *; }
+-keep class com.google.mlkit.nl.languageid.internal.ThickLanguageIdentifier { *; }
+-keep class com.google.mlkit.nl.languageid.internal.LanguageIdentificationJni { *; }
+
+# Keep Hilt ViewModel constructors (HiltViewModelFactory creates them by reflection).
+-keepclassmembers @dagger.hilt.android.lifecycle.HiltViewModel class * { <init>(...); }
+
 # Keep framework-instantiated components declared in AndroidManifest.xml
 -keep class com.tarms.app.TarmsApplication { *; }
 -keep class com.tarms.app.presentation.MainActivity { *; }
