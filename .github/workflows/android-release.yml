@@ -254,6 +254,9 @@ jobs:
           "$BUILD_TOOLS/apksigner" verify --print-certs "$DEBUG_APK"
           python3 - "$APK" "$DEBUG_APK" "$AAB" <<'PY'
           import hashlib, re, sys, zipfile
+          # AGP 9 optimized resource shrinking renames resource file paths inside APK/AAB
+          # artifacts, so the original assets are matched by their exact SHA-256 bytes
+          # instead of by their ZIP entry name.
           expected = {
               "tarms_telegram_welcome_original.png": "7be911fa84ae393446b48ad8f6a308452946c560e4c2d7560f2ad6a1bba006a3",
               "tarms_bot_avatar.jpg": "fe73c5946b3e4ccda55ab293cd112a600761fbc78731f83a93120c4b5087df33",
@@ -264,15 +267,19 @@ jobs:
                   names = zf.namelist()
                   dex = [n for n in names if n.endswith(".dex")]
                   assert dex, f"{artifact} contains no DEX files"
-                  for asset, digest in expected.items():
-                      matches = [n for n in names if asset in n]
-                      assert matches, f"Missing {asset} in {artifact}"
-                      actual = hashlib.sha256(zf.read(matches[0])).hexdigest()
-                      assert actual == digest, f"SHA-256 mismatch for {asset} in {artifact}: {actual}"
+                  digests = {}
                   for name in names:
+                      if name.endswith("/"):
+                          continue
+                      data = zf.read(name)
+                      digests.setdefault(hashlib.sha256(data).hexdigest(), []).append(name)
                       if name.endswith((".xml", ".properties", ".json", ".txt", ".dex")):
-                          if token_re.search(zf.read(name)):
+                          if token_re.search(data):
                               raise AssertionError(f"Potential Telegram bot token found in {artifact}:{name}")
+                  for asset, digest in expected.items():
+                      matches = digests.get(digest)
+                      assert matches, f"Missing original {asset} (sha256={digest}) in {artifact}"
+                      print(f"{artifact}: original {asset} verified at {matches[0]}")
           print("RELEASE_APK_DEBUG_APK_AND_AAB_VERIFIED")
           PY
           sha256sum "$APK" "$DEBUG_APK" "$AAB" > release-checksums.sha256
